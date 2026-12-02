@@ -32,6 +32,12 @@ open to the `dialout` group. A crashed worker restarts by itself once its consol
 closed, and the kernel log names the cause. After a fourth crash within a minute it stays
 `crashed` until it is stopped or started by hand.
 
+## The Mandelbrot demo
+
+With both workers on, `badge-mandelbrot` (**Demos → Mandelbrot** on the touch menu) draws
+a Mandelbrot on one, two or three cores, each core's tiles in its own tint. A tap or Space
+changes the number of cores, and Escape quits. The Core page shows how many workers run.
+
 ## Writing a program
 
 `pkgs.sg2k-worker` builds a program from C sources that define `sg2k_worker_message` (see

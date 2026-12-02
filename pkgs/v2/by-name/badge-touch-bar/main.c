@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/timerfd.h>
+#include <glob.h>
 #include <sys/wait.h>
 #include <sys/utsname.h>
 #include <time.h>
@@ -353,6 +354,22 @@ static bool read_clicks(struct runtime *r, char *line, size_t *length) {
     return true;
 }
 
+static unsigned running_remotes(void) {
+    glob_t files = {0};
+    unsigned running = 0;
+    if (!glob("/sys/class/remoteproc/remoteproc*/state", 0, NULL, &files)) {
+        for (size_t i = 0; i < files.gl_pathc; i++) {
+            char state[24];
+            FILE *fp = fopen(files.gl_pathv[i], "re");
+            if (!fp) continue;
+            if (fgets(state, sizeof(state), fp) && !strcmp(state, "running\n")) running++;
+            fclose(fp);
+        }
+    }
+    globfree(&files);
+    return running;
+}
+
 static uint64_t earlier(uint64_t a, uint64_t b) { return !a || (b && b<a) ? b : a; }
 
 int main(int argc, char **argv) {
@@ -375,7 +392,7 @@ int main(int argc, char **argv) {
     puts("{\"version\":1,\"click_events\":true,\"stop_signal\":0}\n[");
     subscribe_sway(&r);
     char click_line[8192]; size_t click_length=0;
-    uint64_t rendered=0;
+    uint64_t rendered=0, cores_at=0;
     while (!stopping && !ferror(stdout)) {
         uint64_t now=now_ms();
         if (r.reconnect_at && now>=r.reconnect_at) subscribe_sway(&r);
@@ -390,11 +407,21 @@ int main(int argc, char **argv) {
             if (r.state.app >= 0) r.check_app = r.state.app;
         }
         start_job(&r);
+        if (r.state.phase != CORE) cores_at = 0;
+        else if (now >= cores_at) {
+            unsigned count = running_remotes();
+            if (count != r.state.running_remotes) {
+                r.state.running_remotes = count;
+                r.state.revision++;
+            }
+            cores_at = now + 1000;
+        }
         if (rendered!=r.state.revision) {
             bar_render(&r.state, &r.config, r.output.width, r.subscribed && !r.syncing && r.output.width>0);
             rendered=r.state.revision;
         }
         uint64_t next=earlier(r.state.deadline, earlier(r.unit_poll_at, earlier(r.job_deadline,r.reconnect_at)));
+        next = earlier(next, cores_at);
         struct itimerspec deadline={0};
         if (next) { deadline.it_value.tv_sec=(time_t)(next/1000); deadline.it_value.tv_nsec=(long)(next%1000)*1000000; }
         timerfd_settime(timer, TFD_TIMER_ABSTIME, &deadline, NULL);

@@ -50,6 +50,7 @@ struct state {
     bool setting_known[MAX_SETTINGS], setting_busy;
     bool display_busy, half_mode, half_size;
     enum core current_core, target_core;
+    unsigned running_remotes;
     bool reboot_busy;
     struct setting_status setting_status[MAX_SETTINGS];
     uint64_t con_id, revision, deadline;

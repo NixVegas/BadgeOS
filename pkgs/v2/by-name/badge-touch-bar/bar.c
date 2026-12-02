@@ -82,8 +82,13 @@ void bar_render(const struct state *s, const struct config *c, int width, bool r
         }
     } else if (s->phase == CORE) {
         int part = usable / 4;
-        block(rows, s, "error", s->error[0] ? "Failed · !" : s->current_core == CORE_ARM ? "Now: ARM" :
-              s->current_core == CORE_RISCV ? "Now: RISC-V" : "Unknown core", part, s->error[0], false, s->error[0]);
+        char now[40];
+        const char *host = s->current_core == CORE_ARM ? "ARM" :
+                           s->current_core == CORE_RISCV ? "RISC-V" : NULL;
+        if (!host) snprintf(now, sizeof(now), "Unknown core");
+        else if (s->running_remotes) snprintf(now, sizeof(now), "Now: %s + %u", host, s->running_remotes);
+        else snprintf(now, sizeof(now), "Now: %s", host);
+        block(rows, s, "error", s->error[0] ? "Failed · !" : now, part, s->error[0], false, s->error[0]);
         block(rows, s, "core-arm", "ARM", part, s->current_core != CORE_UNKNOWN, false, false);
         block(rows, s, "core-riscv", "RISC-V", part, s->current_core != CORE_UNKNOWN, false, false);
         block(rows, s, "back", "Back", usable - part * 3, true, false, false);

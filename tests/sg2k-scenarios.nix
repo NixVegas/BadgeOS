@@ -34,10 +34,12 @@ let
     bigCore = true;
     littleCore = true;
   };
+  desktop.badge.graphics.enable = true;
   failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   firmwareOf = sys: map nameOf (lib.concatLists sys.options.hardware.firmware.definitions);
   fragmentsOf = sys: sys.config.hardware.sg2k.dtb.package.dtsFragments;
   loads = module: sys: lib.elem module sys.config.boot.kernelModules;
+  packagesOf = sys: map nameOf sys.config.environment.systemPackages;
   radios.hardware.sg2k.wifi = {
     onDemand = true;
     bluetooth = "sdio";
@@ -1076,8 +1078,9 @@ in
       );
 
   # The C906 workers under Linux on the ARM core: their device tree fragments, the
-  # driver, the session socket and each core's echo program.
-  sg2k-workers = scenarioOf "sg2k-workers" [ arm bothWorkers ] (
+  # driver, the session socket and each core's echo program, and the Mandelbrot on the
+  # desktop.
+  sg2k-workers = scenarioOf "sg2k-workers" [ arm desktop bothWorkers ] (
     sys:
     failed sys.config
     ++ lib.optional (
@@ -1093,8 +1096,11 @@ in
       lib.subtractLists (firmwareOf sys) [
         "c906-rpmsg"
         "c906b-rpmsg"
+        "mandelbrot-c906l"
+        "mandelbrot-c906b"
       ]
     )
+    ++ lib.optional (!lib.elem "badge-mandelbrot" (packagesOf sys)) "no badge-mandelbrot"
   );
   # Where the big core runs Linux, nothing of the workers.
   sg2k-workers-riscv = scenarioOf "sg2k-workers-riscv" [ bothWorkers ] (

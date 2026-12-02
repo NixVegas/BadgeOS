@@ -1,5 +1,5 @@
-# The games and the demo on the badge's sway: ioquake3 with the Quake III demo data,
-# Crispy DOOM with Freedoom, and "Nix Fixes This".
+# The games and the demos on the badge's sway: ioquake3 with the Quake III demo data,
+# Crispy DOOM with Freedoom, "Nix Fixes This", and the C906 Mandelbrot demo.
 {
   config,
   pkgs,
@@ -9,6 +9,9 @@
 let
   cfg = config.badge.graphics;
   touch = cfg.touchBar.enable;
+  workers = config.hardware.sg2k.remoteproc;
+  arm = config.hardware.sg2k.core == "arm";
+  mandelbrot = arm && workers.bigCore && workers.littleCore;
 
   # The demo's pak0 for assets plus the 1.32 point release, whose QVMs ioquake3
   # accepts. The directory must be literally baseq3.
@@ -217,7 +220,12 @@ in
         badge-doom
         badge-game
       ]
-      ++ lib.optionals (cfg.demo || cfg.autostartDemo) [ badge-demo ];
+      ++ lib.optionals (cfg.demo || cfg.autostartDemo) [ badge-demo ]
+      ++ lib.optional mandelbrot pkgs.badge-mandelbrot;
+
+    hardware.firmware = lib.optionals mandelbrot (
+      pkgs.badge-mandelbrot.workers { inherit (workers) bigVector littleVector; }
+    );
 
     badge.graphics.demo = lib.mkIf touch (lib.mkDefault true);
 
@@ -238,6 +246,11 @@ in
         label = "Nix Fixes This";
         group = "Demos";
         command = lib.getExe badge-demo;
+      };
+      mandelbrot = lib.mkIf mandelbrot {
+        label = "Mandelbrot";
+        group = "Demos";
+        command = lib.getExe pkgs.badge-mandelbrot;
       };
       cube = lib.mkIf cfg.cube {
         label = "Cube";
