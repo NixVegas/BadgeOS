@@ -151,6 +151,12 @@ in
     patch = "${ap}/0028-nvmem-Add-Sophgo-eFuse-driver-DRIVER-ONLY.patch";
   }
 
+  # The stock mailbox driver receives only on the C906B, under RISC-V Linux.
+  {
+    name = "cv1800-mailbox-host";
+    patch = ./cv1800-mailbox-host.patch;
+  }
+
   # Lets the I2S pads take a pin state, so the HDMI audio card can probe.
   {
     name = "sophgo-pinctrl-audio-pads";
