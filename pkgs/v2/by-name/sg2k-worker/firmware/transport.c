@@ -107,8 +107,8 @@ struct announcement {
 	uint32_t flags;
 };
 
-/* Linux gives the service a console, /dev/ttyRPMSG*. */
-static const struct announcement announce = { "rpmsg-tty", SERVICE, 0 };
+/* The build names the service; Linux gives rpmsg-tty a console, /dev/ttyRPMSG*. */
+static const struct announcement announce = { SG2K_SERVICE_NAME, SERVICE, 0 };
 
 __attribute__((weak)) void sg2k_worker_idle(void)
 {
@@ -125,11 +125,26 @@ static inline volatile uint8_t *mbox(unsigned int offset)
 }
 
 #ifdef SG2K_SESSION
+static inline volatile uint64_t *wide(uintptr_t base, unsigned int offset)
+{
+	return (volatile uint64_t *)(base + SG2K_CONFIG + offset);
+}
+
 static uint32_t active_session;
 
-/* See whether the driver still wants this session. */
+static uint64_t tick(void)
+{
+	uint64_t t;
+
+	__asm__ volatile("rdtime %0" : "=r"(t));
+	return t;
+}
+
+/* Show the driver we are alive, and see whether it still wants this session. */
 static int transport_active(uintptr_t base)
 {
+	*wide(base, SG2K_ALIVE) = tick();
+	sg2k_fence();
 	return *word(base, SG2K_REQUEST) == active_session;
 }
 #else
@@ -279,6 +294,7 @@ void worker_main(uintptr_t base)
 	sg2k_fence();
 	*word(base, SG2K_SIGNATURE) = SG2K_SIGNATURE_VALUE;
 	for (;;) {
+		*wide(base, SG2K_ALIVE) = tick();
 		sg2k_worker_idle();
 		active_session = *word(base, SG2K_REQUEST);
 		sg2k_fence();

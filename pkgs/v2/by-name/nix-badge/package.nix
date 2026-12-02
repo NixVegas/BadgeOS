@@ -7,6 +7,9 @@
   # Link the Nix C API dynamically (glibc) instead of the slow static archive link.
   # Not for the initrd: only the stage-2 oled service uses it. aarch64 + nixEval only.
   nixDynamic ? false,
+  # Send the LED frames to the ring's program on the little C906 (pkgs.sg2k-bling) when
+  # the device is its rpmsg endpoint, /dev/sg2k-bling.
+  ringWorker ? false,
   # Zig -Dcpu model, or null for baseline (nixpkgs' zig hook ignores gcc.arch).
   # Null on purpose: the XThead riscv build measured a wash, with a SIGILL risk.
   zigCpu ? null,
@@ -117,6 +120,7 @@ let
   cxxRuntimeFlags = lib.optionalString (!wantDynamic) "-lnix_badge_cxx -lnix_badge_gcc";
 
   nixArg = lib.optionalString wantNix "-Dnix-eval=true";
+  ringArg = lib.optionalString ringWorker " -Dring-worker=true";
 in
 pkgs.buildPackages.stdenv.mkDerivation (finalAttrs: {
   pname = "nix-badge";
@@ -151,7 +155,7 @@ pkgs.buildPackages.stdenv.mkDerivation (finalAttrs: {
 
     zig build -Dtarget=${zigTarget}${
       lib.optionalString (zigCpu != null) " -Dcpu=${zigCpu}"
-    } -Doptimize=ReleaseSafe ${nixArg} --prefix "$out"
+    } -Doptimize=ReleaseSafe ${nixArg}${ringArg} --prefix "$out"
 
     ${lib.optionalString wantDynamic ''
       # NixOS has no /lib/ld-linux; use nixpkgs' loader and an rpath for the direct deps.

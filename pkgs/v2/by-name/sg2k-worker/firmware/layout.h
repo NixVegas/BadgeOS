@@ -11,6 +11,10 @@
 #define SG2K_C906B		1
 #define SG2K_C906L		2
 
+/* A preloaded program's resource table, and its identity word, SG2K_SIGNATURE_VALUE. */
+#define SG2K_TABLE		0x1000
+#define SG2K_IDENT		0x1080
+
 /* The program ends below the configuration block; the two vrings follow it. */
 #define SG2K_CONFIG		0x7f000
 
@@ -29,6 +33,7 @@
 /* A session: the driver asks with a number and the worker acknowledges with it. */
 #define SG2K_SIGNATURE		0x80
 #define SG2K_SIGNATURE_VALUE	0x31444c43	/* CLD1 */
+#define SG2K_ALIVE		0x90
 #define SG2K_REQUEST		0x98
 #define SG2K_ACK		0x9c
 

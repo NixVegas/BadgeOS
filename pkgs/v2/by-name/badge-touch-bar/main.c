@@ -362,7 +362,10 @@ static unsigned running_remotes(void) {
             char state[24];
             FILE *fp = fopen(files.gl_pathv[i], "re");
             if (!fp) continue;
-            if (fgets(state, sizeof(state), fp) && !strcmp(state, "running\n")) running++;
+            if (fgets(state, sizeof(state), fp) &&
+                (!strcmp(state, "running\n") || !strcmp(state, "attached\n") ||
+                 !strcmp(state, "detached\n")))
+                running++;
             fclose(fp);
         }
     }

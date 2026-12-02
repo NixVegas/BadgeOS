@@ -10,8 +10,22 @@ SECTIONS {
 	. = WORKER_VECTOR;
 	.text : { KEEP(*(.text.entry)) *(.text .text.*) }
 	.rodata : { *(.rodata .rodata.*) }
+#ifdef SG2K_PRELOADED
+	/*
+	 * The boot firmware copies the image to the vector. Linux knows it by its identity
+	 * word and reads the resource table in place when it attaches.
+	 */
+	ASSERT(. <= SG2K_TABLE, "the program runs into its resource table")
+	. = SG2K_TABLE;
+	.resource_table : {
+		KEEP(*(.resource_table))
+		. = SG2K_IDENT - SG2K_TABLE;
+		LONG(SG2K_SIGNATURE_VALUE)
+	}
+#else
 	. = ALIGN(64);
 	.resource_table : { KEEP(*(.resource_table)) }
+#endif
 	.data : { *(.data .data.*) }
 	. = ALIGN(8);
 	.bss : { __bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(8); __bss_end = .; }

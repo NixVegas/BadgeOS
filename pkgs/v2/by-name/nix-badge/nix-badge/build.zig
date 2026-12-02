@@ -36,6 +36,10 @@ pub fn build(b: *std.Build) void {
         false;
     const have_nix = nix_eval;
 
+    // The LED service's second output: frames to the ring's program on the little C906.
+    const ring_worker = b.option(bool, "ring-worker", "send LED frames to the C906 ring program") orelse
+        false;
+
     // When eval is linked, force the LLVM backend: fix's threaded VM dispatcher
     // relies on `@call(.always_tail)`, which only LLVM implements. When eval is
     // absent, leave the backend unset (null) so Zig keeps its default choice:
@@ -49,6 +53,7 @@ pub fn build(b: *std.Build) void {
     const nb_build_options = b.addOptions();
     nb_build_options.addOption(bool, "have_fix", have_fix);
     nb_build_options.addOption(bool, "have_nix", have_nix);
+    nb_build_options.addOption(bool, "ring_worker", ring_worker);
     const nb_build_options_mod = nb_build_options.createModule();
 
     // The host test build cannot link the aarch64 nix static libs, so have_nix is false for
@@ -57,6 +62,7 @@ pub fn build(b: *std.Build) void {
     const nb_test_options = b.addOptions();
     nb_test_options.addOption(bool, "have_fix", have_fix);
     nb_test_options.addOption(bool, "have_nix", false);
+    nb_test_options.addOption(bool, "ring_worker", false);
     const nb_test_options_mod = nb_test_options.createModule();
 
     const root = b.createModule(.{
@@ -65,6 +71,13 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     root.addImport("build_options", nb_build_options_mod);
+    if (ring_worker) {
+        root.link_libc = true;
+        root.addCSourceFile(.{
+            .file = b.path("output.c"),
+            .flags = &.{ "-std=gnu11", "-Wall", "-Wextra", "-Werror" },
+        });
+    }
 
     if (fix_src) |src| {
         // The fix graph builds ReleaseFast even when nix-badge itself is ReleaseSafe:

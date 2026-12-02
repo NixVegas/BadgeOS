@@ -9,6 +9,7 @@ let
   inherit (lib) mkDefault;
   workers = config.hardware.sg2k.remoteproc;
   arm = config.hardware.sg2k.core == "arm";
+  ring = config.hardware.sg2k.ledRing.littleCore;
 in
 {
   config = lib.mkIf (config.hardware.sg2k.enable && config.hardware.sg2k.board == "nix-badge") {
@@ -24,7 +25,8 @@ in
           dtsFragments =
             lib.optional (arm && workers.littleCore) "sg200x-c906l-worker.dtsi"
             ++ lib.optional (arm && workers.bigCore) "sg200x-c906b-worker.dtsi"
-            ++ lib.optional (arm && workers.bigCore && workers.littleCore) "sg200x-c906-worker-pair.dtsi";
+            ++ lib.optional (arm && workers.bigCore && workers.littleCore) "sg200x-c906-worker-pair.dtsi"
+            ++ lib.optional (arm && ring) "sg2000-c906l-bling.dtsi";
         }
       );
       firmware.fips = mkDefault (
@@ -34,6 +36,8 @@ in
           coreTransfer =
             config.hardware.sg2k.coreSelect.enable && config.hardware.sg2k.coreSelect.backend == "software";
           inherit (workers) bigCore littleCore;
+          littleCoreImage =
+            if ring then "${pkgs.sg2k-bling}/lib/firmware/sophgo/${pkgs.sg2k-bling.pname}.elf" else null;
         }
       );
 

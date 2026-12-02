@@ -51,7 +51,7 @@ stop() {
   local name
   name=$(< "$1/name")
   case $(< "$1/state") in
-    running | crashed)
+    running | attached | crashed)
       hangup "$name"
       echo stop > "$1/state"
       ;;
@@ -150,12 +150,20 @@ case $command in
       [[ -e $held/$core ]] || break
       sleep 0.05
     done
+    state=$(< "$path/state")
+    previous=$(< "$path/firmware")
+    # remoteproc reports "unknown" for a program started by the boot firmware.
+    if [[ $state == attached && $previous == unknown ]]; then
+      IFS= read -r -d '' previous < "$path/device/of_node/firmware-name" ||
+        die "cannot determine the firmware to restore on $core"
+      check_firmware "$previous"
+    fi
     # The unit's file comes before the record, so release still cleans up after a session
     # that dies between the two. It is removed again if another session has the record.
     : > "$RUNTIME_DIRECTORY/$core"
     if ! (
       set -o noclobber
-      printf '%s\n%s\n' "$(< "$path/firmware")" "$(< "$path/state")" > "$held/$core"
+      printf '%s\n%s\n' "$previous" "$state" > "$held/$core"
     ) 2> /dev/null; then
       rm -f "$RUNTIME_DIRECTORY/$core"
       die "$core is in use"

@@ -31,6 +31,8 @@ let
   workers = import ../../firmware/dts/workers.nix;
   workerDefines = lib.concatMapStrings (d: " -D${d}") (
     lib.optionals (lib.subtractLists boardDts.files dtsFragments != [ ]) [
+      "BLING_PAGE=${workers.ring.offset}"
+      "BLING_PAGE_BYTES=${workers.ring.size}"
       "C906B_VECTOR=${workers.bigVector.${board}}"
       "WORKER_SHARED_OFFSET=${workers.shared.offset}"
       "WORKER_SHARED_SIZE=${workers.shared.size}"

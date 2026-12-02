@@ -1,4 +1,5 @@
-# The WS2812 LED ring on SPI3, through spidev. `nix-badge bling set` writes
+# The WS2812 LED ring on SPI3, through spidev or the ring's program on the little C906
+# (hardware.sg2k.ledRing.littleCore). `nix-badge bling set` writes
 # /etc/nix-badge/leds.conf, and the service reloads all of it but device and csHigh.
 {
   config,
@@ -9,11 +10,12 @@
 }:
 let
   cfg = config.badge.bling;
+  worker = config.hardware.sg2k.ledRing.littleCore && config.hardware.sg2k.core == "arm";
 
   deviceUnit = "${utils.escapeSystemdPath cfg.device}.device";
 
   # No Nix C API: the ring evaluates through fix, and the C API's static link is slow.
-  pkg = pkgs.nix-badge-noeval;
+  pkg = pkgs.nix-badge-noeval.override { ringWorker = worker; };
 
   configFile = pkgs.writeText "nix-badge-leds.conf" ''
     device = ${cfg.device}
@@ -71,8 +73,9 @@ in
 
     device = lib.mkOption {
       type = lib.types.str;
-      default = "/dev/spidev3.0";
-      description = "spidev node for the SPI3 controller.";
+      default = if worker then "/dev/sg2k-bling" else "/dev/spidev3.0";
+      defaultText = lib.literalMD "`\"/dev/spidev3.0\"`, or `\"/dev/sg2k-bling\"` with `hardware.sg2k.ledRing.littleCore`";
+      description = "The device node the frames are written to.";
     };
 
     bits = lib.mkOption {
@@ -124,14 +127,25 @@ in
   config = lib.mkIf (config.hardware.sg2k.enable && cfg.enable) {
     environment.systemPackages = [ pkg ];
 
+    # A session that borrows the little core stops this service first, so its rpmsg endpoint
+    # is closed before the core is reset. udev starts it again with the ring's program.
+    environment.etc = lib.mkIf worker {
+      "sg2k-worker/yield/c906l".text = "nix-badge-bling.service\n";
+    };
+
     # spidev is not tagged for systemd by default, so it would have no .device unit.
     services.udev.extraRules = ''
       KERNEL=="${lib.removePrefix "/dev/" cfg.device}", TAG+="systemd", ENV{SYSTEMD_WANTS}+="nix-badge-bling.service"
+    ''
+    # The ring program's rpmsg endpoint, as /dev/sg2k-bling.
+    + lib.optionalString worker ''
+      SUBSYSTEM=="rpmsg", KERNEL=="rpmsg[0-9]*", ATTRS{name}=="c906l", ENV{SG2K_RING_CORE}="1"
+      SUBSYSTEM=="rpmsg", ENV{SG2K_RING_CORE}=="1", ATTRS{name}=="rpmsg-raw", SYMLINK+="sg2k-bling", TAG+="systemd", ENV{SYSTEMD_ALIAS}="/dev/sg2k-bling", ENV{SYSTEMD_WANTS}+="nix-badge-bling.service"
     '';
 
     # The node exists early, but its .device unit waits for udev's coldplug backlog
     # (about a minute on one core); process this one device first.
-    systemd.services.nix-badge-spidev-announce = {
+    systemd.services.nix-badge-spidev-announce = lib.mkIf (!worker) {
       description = "Announce ${cfg.device} to systemd ahead of the coldplug backlog";
       wantedBy = [ "sysinit.target" ];
       after = [ "systemd-udevd.service" ];
@@ -165,6 +179,8 @@ in
         # respinning tightly.
         Restart = "on-failure";
         RestartSec = 20;
+        # Well under the 15 s a borrowing session waits; systemd's default is 90.
+        TimeoutStopSec = 5;
         # Cap the fix Engine to its own cgroup.
         MemoryMax = "96M";
         MemorySwapMax = "128M";

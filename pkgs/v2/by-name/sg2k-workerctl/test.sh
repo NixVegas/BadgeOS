@@ -79,6 +79,18 @@ if session unit-b sophgo/demo.elf 2> /dev/null; then fail "a recorded worker was
 [[ -z $(ls -A "$work/unit-b") ]] || fail "a refused session left $(ls -A "$work/unit-b")"
 rm -f "$work/held/c906l"
 
+# A program the boot firmware started and Linux attached to, like the LED ring's, is
+# started again from its file when the session ends.
+echo attached > "$worker/state"
+echo unknown > "$worker/firmware"
+mkdir -p "$worker/device/of_node"
+printf 'sophgo/c906-bling.elf\0' > "$worker/device/of_node/firmware-name"
+[[ $(session unit-a sophgo/demo.elf) == $'held\nready' ]] || fail "an attached worker was not taken"
+echo running > "$worker/state"
+RUNTIME_DIRECTORY=$work/unit-a ctl release
+is firmware sophgo/c906-bling.elf
+is state start
+
 # A service that holds the worker's devices is stopped before the worker is, which
 # the recorded state at the time of the call stands for.
 mkdir -p "$work/yield"
@@ -89,14 +101,14 @@ echo "$* at $(cat "$FAKE_WORKER/state")" >> "$FAKE_LOG"
 EOF
 chmod +x "$work/bin/systemctl"
 export FAKE_LOG=$work/systemctl.log
-echo running > "$worker/state"
-echo sophgo/c906-rpmsg.elf > "$worker/firmware"
+echo attached > "$worker/state"
+echo sophgo/c906-bling.elf > "$worker/firmware"
 session unit-a sophgo/demo.elf > /dev/null
-[[ $(< "$work/systemctl.log") == "stop ring.service at running" ]] ||
+[[ $(< "$work/systemctl.log") == "stop ring.service at attached" ]] ||
   fail "the ring's service was not stopped before the worker: '$(< "$work/systemctl.log")'"
 echo running > "$worker/state"
 RUNTIME_DIRECTORY=$work/unit-a ctl release
-is firmware sophgo/c906-rpmsg.elf
+is firmware sophgo/c906-bling.elf
 
 # A worker's console is taken from its users before the worker is stopped.
 : > "$work/hangup.log"

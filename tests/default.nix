@@ -64,6 +64,7 @@ else
         "sg200x-c906l-worker.dtsi"
         "sg200x-c906b-worker.dtsi"
         "sg200x-c906-worker-pair.dtsi"
+        "sg2000-c906l-bling.dtsi"
       ];
     };
     board-licheerv-nano-riscv = import ./board-licheerv-nano.nix {

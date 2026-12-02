@@ -137,6 +137,7 @@ in
       };
     };
     ledRing.enable = mkEnableOption "the WS2812 LED ring on SPI3";
+    ledRing.littleCore = mkEnableOption "the LED ring driven from the little C906 before Linux starts";
     oled.enable = mkEnableOption "the I2C OLED";
     sharpPanel.enable = mkEnableOption "the Sharp memory panel as the system console";
     dsiPanel.enable = mkEnableOption "the supported ST7701 DSI panel with CST340 touchscreen and PWM backlight";
@@ -195,6 +196,18 @@ in
       {
         assertion = cfg.display.rotation == 0 || cfg.dsiPanel.enable;
         message = "hardware.sg2k.display.rotation needs hardware.sg2k.dsiPanel.enable";
+      }
+      {
+        assertion = cfg.ledRing.littleCore -> cfg.ledRing.enable;
+        message = "hardware.sg2k.ledRing.littleCore needs a board with the LED ring";
+      }
+      {
+        assertion = cfg.ledRing.littleCore -> cfg.remoteproc.littleCore;
+        message = "hardware.sg2k.ledRing.littleCore needs hardware.sg2k.remoteproc.littleCore";
+      }
+      {
+        assertion = cfg.ledRing.littleCore -> !cfg.sharpPanel.enable;
+        message = "hardware.sg2k.ledRing.littleCore needs hardware.sg2k.sharpPanel.enable off: they share SPI3";
       }
     ];
   };

@@ -35,6 +35,11 @@ let
     littleCore = true;
   };
   desktop.badge.graphics.enable = true;
+  ring.hardware.sg2k = {
+    remoteproc.littleCore = true;
+    ledRing.littleCore = true;
+    sharpPanel.enable = false;
+  };
   failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   firmwareOf = sys: map nameOf (lib.concatLists sys.options.hardware.firmware.definitions);
   fragmentsOf = sys: sys.config.hardware.sg2k.dtb.package.dtsFragments;
@@ -1103,9 +1108,20 @@ in
     ++ lib.optional (!lib.elem "badge-mandelbrot" (packagesOf sys)) "no badge-mandelbrot"
   );
   # Where the big core runs Linux, nothing of the workers.
-  sg2k-workers-riscv = scenarioOf "sg2k-workers-riscv" [ bothWorkers ] (
+  sg2k-workers-riscv = scenarioOf "sg2k-workers-riscv" [ bothWorkers ring ] (
     sys:
     lib.optional (fragmentsOf sys != [ ]) "the device tree has fragments"
+    ++ lib.optional (sys.config.badge.bling.device != "/dev/spidev3.0") "the ring is not on spidev"
     ++ lib.optional (loads "sophgo_cv1800b_c906l" sys) "the worker driver loads"
+  );
+
+  # The LED ring's program on the little core: its fragment, endpoint driver and device.
+  sg2k-ring = scenarioOf "sg2k-ring" [ arm ring ] (
+    sys:
+    failed sys.config
+    ++ lib.optional (!lib.elem "sg2000-c906l-bling.dtsi" (fragmentsOf sys)) "SPI3 stays Linux's"
+    ++ lib.optional (!lib.elem "c906-bling" (firmwareOf sys)) "the ring's program is not installed"
+    ++ lib.optional (!loads "rpmsg_char" sys) "the ring's driver does not load"
+    ++ lib.optional (sys.config.badge.bling.device != "/dev/sg2k-bling") "the ring is on spidev"
   );
 }

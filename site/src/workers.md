@@ -31,6 +31,9 @@ stopped worker. A running worker's console is `/dev/worker-c906l` or `/dev/worke
 open to the `dialout` group. A crashed worker restarts by itself once its console is
 closed, and the kernel log names the cause. After a fourth crash within a minute it stays
 `crashed` until it is stopped or started by hand.
+With the LED ring on the little core
+([LED ring and OLED screens](bling.md#the-ring-on-the-little-risc-v-core)), `c906l` is
+`attached` from boot.
 
 ## The Mandelbrot demo
 

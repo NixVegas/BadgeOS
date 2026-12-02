@@ -15,7 +15,7 @@ _start:
 	csrw	mtvec, t0
 	lla	sp, stack_top
 #ifdef SG2K_SESSION
-	/* A core restarted in place finds .bss as it left it. */
+	/* A core restarted in place finds .bss as it left it; a preloaded image has none. */
 	lla	t0, __bss_start
 	lla	t1, __bss_end
 1:	beq	t0, t1, 2f

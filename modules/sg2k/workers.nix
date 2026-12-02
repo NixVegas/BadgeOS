@@ -23,7 +23,10 @@ in
       "cv1800_mailbox"
       "sophgo_cv1800b_c906l"
       "rpmsg_tty"
-    ];
+      # Loaded at boot: udev would load it about a minute later.
+      "sg2k_shared_memory"
+    ]
+    ++ lib.optional cfg.ledRing.littleCore "rpmsg_char";
     boot.extraModulePackages = [
       (pkgs.sg2k-shared-memory.override { kernel = config.boot.kernelPackages.kernel; })
     ];
@@ -36,7 +39,9 @@ in
           firmwareName = "c906b-rpmsg";
           inherit (workers) bigVector;
         }
-      );
+      )
+      # Linux starts the ring's program again after a session borrowed the core.
+      ++ lib.optional cfg.ledRing.littleCore pkgs.sg2k-bling;
 
     # A program holds a worker for as long as it keeps a connection to this socket.
     systemd.sockets.sg2k-worker = {

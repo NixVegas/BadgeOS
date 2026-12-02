@@ -6,20 +6,26 @@ with its power word. The driver loads an ELF there, starts and stops the
 hart by its reset line, carries rpmsg over two mailbox doorbells, and
 reports a worker's trap as a crash and in a uevent. Recovery is left to
 user space, because it removes rpmsg devices that have to be closed first.
-The C906B is asked to go quiet before its transport is torn down. Both
-nodes take firmware-name, memory-region (the 2 MiB region), resets and two
-mboxes named tx and rx. The stock remove callback goes: it deleted a
-device-managed rproc a second time.
+The driver attaches to a C906L worker the boot loader already started,
+through the resource table that worker carries, and leaves it running
+when Linux shuts down. A worker with a session is asked to go quiet before
+its transport is torn down. Both nodes take firmware-name, memory-region
+(the 2 MiB region), resets and two mboxes named tx and rx. The clocks, a
+second reset named "peripheral" and enable-gpios of a peripheral the
+worker drives stay on while the driver is bound. The stock remove callback
+goes: it deleted a device-managed rproc a second time.
 This is a BadgeOS-local patch, not for upstream.
 
 ---
 --- a/drivers/remoteproc/sophgo_cv1800b_c906l.c
 +++ b/drivers/remoteproc/sophgo_cv1800b_c906l.c
-@@ -4,14 +4,20 @@
+@@ -4,14 +4,22 @@
   */
  
  #include <linux/bits.h>
++#include <linux/clk.h>
 +#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
 +#include <linux/io.h>
 +#include <linux/iopoll.h>
 +#include <linux/mailbox_client.h>
@@ -36,7 +42,7 @@ This is a BadgeOS-local patch, not for upstream.
  
  #include "remoteproc_internal.h"
  
-@@ -20,6 +26,47 @@
+@@ -20,6 +28,66 @@
  
  #define CV1800B_SYS_C906L_BOOTADDR_REG	0x20
  
@@ -44,6 +50,7 @@ This is a BadgeOS-local patch, not for upstream.
 + * A fixed-vector worker's first megabyte, as offsets from the vector: the
 + * firmware, the words the driver and the worker exchange, then two vrings.
 + */
++#define SG2K_IDENT		0x1080
 +#define SG2K_CONFIG		0x7f000
 +#define SG2K_CONFIG_MAGIC	0x53474931	/* SGI1 */
 +#define SG2K_CONFIG_TARGET	0x7f004
@@ -54,10 +61,28 @@ This is a BadgeOS-local patch, not for upstream.
 +#define SG2K_TRAP_VALUE		0x7f030
 +#define SG2K_SIGNATURE		0x7f080
 +#define SG2K_SIGNATURE_MAGIC	0x31444c43	/* CLD1 */
++#define SG2K_ALIVE		0x7f090
 +#define SG2K_REQUEST		0x7f098
 +#define SG2K_ACK		0x7f09c
 +#define SG2K_VRING		SZ_512K
 +#define SG2K_VRING_BYTES	SZ_64K
++
++/*
++ * The resource table a preloaded worker carries, which Linux reads in place when it
++ * attaches: one rpmsg device, then its two rings of 16 buffers, still unassigned.
++ */
++#define SG2K_TABLE		0x1000
++#define SG2K_TABLE_VERSION	1
++#define SG2K_TABLE_ENTRIES	1
++#define SG2K_TABLE_ENTRY	struct_size_t(struct resource_table, offset, SG2K_TABLE_ENTRIES)
++#define SG2K_TABLE_VDEV		(SG2K_TABLE_ENTRY + sizeof(struct fw_rsc_hdr))
++#define SG2K_TABLE_VRINGS	2
++#define SG2K_TABLE_BYTES	(SG2K_TABLE_VDEV + \
++				 struct_size_t(struct fw_rsc_vdev, vring, SG2K_TABLE_VRINGS))
++
++/* How often to look at a worker's tick, and how long a live one may leave it alone. */
++#define SG2K_TICK_POLL_US	50
++#define SG2K_TICK_TIMEOUT_US	500000
 +
 +/* What a worker puts in its mailbox slot. */
 +#define SG2K_MSG_KICK		3
@@ -84,7 +109,7 @@ This is a BadgeOS-local patch, not for upstream.
  /**
   * struct cv1800b_c906l - C906L remoteproc structure
   * @dev: private pointer to the device
-@@ -32,6 +79,17 @@
+@@ -32,6 +100,17 @@
  	struct reset_control *reset;
  	struct rproc *rproc;
  	struct regmap *syscon;
@@ -102,7 +127,7 @@ This is a BadgeOS-local patch, not for upstream.
  };
  
  static int cv1800b_c906l_mem_alloc(struct rproc *rproc,
-@@ -167,10 +225,319 @@
+@@ -167,10 +246,381 @@
  	.get_boot_addr = rproc_elf_get_boot_addr,
  };
  
@@ -156,6 +181,20 @@ This is a BadgeOS-local patch, not for upstream.
 +	if (is_iomem)
 +		*is_iomem = true;
 +	return (void __force *)remote->ram + da;
++}
++
++/* A C906L worker the boot loader started: its identity, its signature and a moving tick. */
++static bool sg2k_alive(struct cv1800b_c906l *remote)
++{
++	u32 first, tick;
++
++	if (remote->target != SG2K_CPU_C906L ||
++	    readl(remote->ram + SG2K_IDENT) != SG2K_SIGNATURE_MAGIC ||
++	    readl(remote->ram + SG2K_SIGNATURE) != SG2K_SIGNATURE_MAGIC)
++		return false;
++	first = readl(remote->ram + SG2K_ALIVE);
++	return !readl_poll_timeout(remote->ram + SG2K_ALIVE, tick, tick != first,
++				   SG2K_TICK_POLL_US, SG2K_TICK_TIMEOUT_US);
 +}
 +
 +static int sg2k_quiesce(struct cv1800b_c906l *remote)
@@ -212,11 +251,19 @@ This is a BadgeOS-local patch, not for upstream.
 +	struct cv1800b_c906l *remote = rproc->priv;
 +	int i, ret;
 +
-+	ret = reset_control_assert(remote->reset);
-+	if (ret)
-+		return ret;
-+	writel(0, remote->ram + SG2K_SIGNATURE);
-+	writel(0, remote->ram + SG2K_REQUEST);
++	if (rproc->state == RPROC_DETACHED) {
++		/* Attaching keeps the worker running; end any session it still has. */
++		ret = sg2k_alive(remote) ? sg2k_quiesce(remote) : -ENODEV;
++		if (ret)
++			return ret;
++	} else {
++		ret = reset_control_assert(remote->reset);
++		if (ret)
++			return ret;
++		writel(0, remote->ram + SG2K_IDENT);
++		writel(0, remote->ram + SG2K_SIGNATURE);
++		writel(0, remote->ram + SG2K_REQUEST);
++	}
 +	for (i = 0; i < 2; i++) {
 +		size_t offset = SG2K_VRING + i * SG2K_VRING_BYTES;
 +		phys_addr_t addr = remote->base + offset;
@@ -296,11 +343,11 @@ This is a BadgeOS-local patch, not for upstream.
 +	if (rproc->bootaddr != (remote->power ? remote->base : 0))
 +		return -EINVAL;
 +	remote->connected = false;
++	/* Crash recovery restarts without prepare; discard the previous handshake. */
++	writel(0, remote->ram + SG2K_SIGNATURE);
++	writel(0, remote->ram + SG2K_REQUEST);
++	writel(0, remote->ram + SG2K_ACK);
 +	if (remote->power) {
-+		/* Crash recovery restarts without prepare; discard the previous handshake. */
-+		writel(0, remote->ram + SG2K_SIGNATURE);
-+		writel(0, remote->ram + SG2K_REQUEST);
-+		writel(0, remote->ram + SG2K_ACK);
 +		ret = sg2k_power_word(remote, SG2K_POWER_ISOLATED, SG2K_POWER_ISOLATED);
 +		if (!ret) {
 +			msleep(800);
@@ -316,7 +363,8 @@ This is a BadgeOS-local patch, not for upstream.
 +	ret = reset_control_deassert(remote->reset);
 +	if (ret && remote->power)
 +		sg2k_stop(rproc);
-+	if (!ret && remote->power) {
++	if (!ret && (remote->power || (remote->target == SG2K_CPU_C906L &&
++			readl(remote->ram + SG2K_IDENT) == SG2K_SIGNATURE_MAGIC))) {
 +		ret = sg2k_connect(rproc);
 +		if (ret)
 +			sg2k_stop(rproc);
@@ -326,7 +374,30 @@ This is a BadgeOS-local patch, not for upstream.
 +	return ret;
 +}
 +
++static struct resource_table *sg2k_loaded_table(struct rproc *rproc, size_t *size)
++{
++	struct cv1800b_c906l *remote = rproc->priv;
++	struct resource_table __iomem *table = remote->ram + SG2K_TABLE;
++
++	/* The remoteproc core validates the entries themselves. */
++	if (readl(&table->ver) != SG2K_TABLE_VERSION ||
++	    readl(&table->num) != SG2K_TABLE_ENTRIES ||
++	    readl(&table->offset[0]) != SG2K_TABLE_ENTRY)
++		return ERR_PTR(-EINVAL);
++	*size = SG2K_TABLE_BYTES;
++	return (void __force *)table;
++}
++
++/* The worker goes on alone: the guard has already ended its session. */
++static int sg2k_detach(struct rproc *rproc)
++{
++	return 0;
++}
++
 +static const struct rproc_ops sg2k_ops = {
++	.attach = sg2k_connect,
++	.detach = sg2k_detach,
++	.get_loaded_rsc_table = sg2k_loaded_table,
 +	.prepare = sg2k_prepare,
 +	.unprepare = sg2k_unprepare,
 +	.start = sg2k_start,
@@ -349,6 +420,9 @@ This is a BadgeOS-local patch, not for upstream.
 +	u32 tx_channel, rx_channel;
 +	struct resource resource;
 +	struct cv1800b_c906l *remote = rproc->priv;
++	struct clk_bulk_data *clocks;
++	struct reset_control *peripheral;
++	struct gpio_desc *enable;
 +	int ret;
 +
 +	ret = of_parse_phandle_with_args(dev->of_node, "mboxes", "#mbox-cells", 0, &args);
@@ -406,7 +480,20 @@ This is a BadgeOS-local patch, not for upstream.
 +	remote->rx = mbox_request_channel_byname(&remote->client, "rx");
 +	if (IS_ERR(remote->rx))
 +		return dev_err_probe(dev, PTR_ERR(remote->rx), "rx mailbox\n");
-+	return devm_add_action_or_reset(dev, sg2k_free_channel, remote->rx);
++	ret = devm_add_action_or_reset(dev, sg2k_free_channel, remote->rx);
++	if (ret)
++		return ret;
++	/* A peripheral the worker drives stays enabled, clocked and out of reset. */
++	enable = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_HIGH);
++	if (IS_ERR(enable))
++		return dev_err_probe(dev, PTR_ERR(enable), "enable gpio\n");
++	ret = devm_clk_bulk_get_all_enabled(dev, &clocks);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "peripheral clocks\n");
++	peripheral = devm_reset_control_get_optional_exclusive_deasserted(dev, "peripheral");
++	if (IS_ERR(peripheral))
++		return dev_err_probe(dev, PTR_ERR(peripheral), "peripheral reset\n");
++	return 0;
 +}
 +
 +static const struct sg2k_core c906l = { .name = "c906l", .target = SG2K_CPU_C906L };
@@ -422,7 +509,7 @@ This is a BadgeOS-local patch, not for upstream.
  	struct cv1800b_c906l *priv;
  	struct rproc *rproc;
  	const char *fw_name;
-@@ -180,7 +547,8 @@
+@@ -180,7 +630,8 @@
  	if (ret)
  		return dev_err_probe(dev, ret, "No firmware filename given\n");
  
@@ -432,7 +519,7 @@ This is a BadgeOS-local patch, not for upstream.
  				 fw_name, sizeof(*priv));
  	if (!rproc)
  		return dev_err_probe(dev, -ENOMEM,
-@@ -192,9 +560,15 @@
+@@ -192,18 +643,30 @@
  	priv->dev = dev;
  	priv->rproc = rproc;
  
@@ -451,7 +538,25 @@ This is a BadgeOS-local patch, not for upstream.
  
  	priv->reset = devm_reset_control_get_exclusive(dev, NULL);
  	if (IS_ERR(priv->reset))
-@@ -214,22 +588,25 @@
+ 		return dev_err_probe(dev, PTR_ERR(priv->reset),
+ 				     "failed to get reset control handle\n");
+ 
+-	// if reset isn't asserted during probe,
+-	// the first call to start() will always fail
+-	reset_control_assert(priv->reset);
++	if (core && sg2k_alive(priv)) {
++		/* Attach to the worker the boot loader started, as it runs. */
++		rproc->state = RPROC_DETACHED;
++		rproc->auto_boot = true;
++	} else {
++		// if reset isn't asserted during probe,
++		// the first call to start() will always fail
++		reset_control_assert(priv->reset);
++	}
+ 
+ 	platform_set_drvdata(pdev, rproc);
+ 
+@@ -214,22 +677,28 @@
  	return 0;
  }
  
@@ -461,7 +566,10 @@ This is a BadgeOS-local patch, not for upstream.
  	struct rproc *rproc = platform_get_drvdata(pdev);
  
 -	rproc_del(rproc);
-+	if (device_get_match_data(&pdev->dev) && rproc->state == RPROC_RUNNING)
++	/* A worker Linux attached to outlives it; one Linux started stops. */
++	if (rproc->state == RPROC_ATTACHED)
++		rproc_detach(rproc);
++	else if (device_get_match_data(&pdev->dev) && rproc->state == RPROC_RUNNING)
 +		rproc_shutdown(rproc);
  }
  

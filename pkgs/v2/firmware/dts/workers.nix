@@ -6,6 +6,11 @@
     nix-badge = "0x90200000";
     licheerv-nano = "0x87000000";
   };
+  # The LED ring's page in the little core's region: the heartbeat and one frame.
+  ring = {
+    offset = "0xa0000";
+    size = "0x2000";
+  };
   # Where each board's firmware holds the little C906: the start of its 2 MiB region.
   littleVector = {
     nix-badge = "0x9fe00000";
