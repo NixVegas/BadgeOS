@@ -8,6 +8,8 @@
 let
   inherit (lib) mkDefault;
   cfg = config.hardware.sg2k;
+  workers = cfg.remoteproc;
+  arm = cfg.core == "arm";
 in
 {
   config = lib.mkIf (cfg.enable && cfg.board == "licheerv-nano") {
@@ -21,7 +23,10 @@ in
           board = "licheerv-nano";
           inherit (cfg) core;
           dtsFragments =
-            lib.optional (!cfg.wifi.enable) "licheerv-nano-no-wifi.dtsi"
+            lib.optional (arm && workers.littleCore) "sg200x-c906l-worker.dtsi"
+            ++ lib.optional (arm && workers.bigCore) "sg200x-c906b-worker.dtsi"
+            ++ lib.optional (arm && workers.bigCore && workers.littleCore) "sg200x-c906-worker-pair.dtsi"
+            ++ lib.optional (!cfg.wifi.enable) "licheerv-nano-no-wifi.dtsi"
             ++ lib.optional (!cfg.ethernet.enable) "licheerv-nano-no-ethernet.dtsi"
             ++ lib.optional cfg.dsiPanel.enable "licheerv-nano-dsi-panel.dtsi"
             ++ lib.optional cfg.camera.enable "licheerv-nano-camera.dtsi"
@@ -35,6 +40,7 @@ in
         pkgs.buildPackages.sg2k-fips-licheerv-nano.override {
           touchPads = cfg.dsiPanel.enable;
           coreTransfer = cfg.coreSelect.enable && cfg.coreSelect.backend == "software";
+          inherit (workers) bigCore littleCore;
         }
       );
 

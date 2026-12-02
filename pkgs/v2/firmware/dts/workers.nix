@@ -1,0 +1,14 @@
+# The addresses that the C906 workers' device tree nodes, the boot firmware and the
+# worker programs have to agree on.
+{
+  # Where each board's firmware starts the big C906 for Linux on the ARM core.
+  bigVector = {
+    nix-badge = "0x90200000";
+    licheerv-nano = "0x87000000";
+  };
+  # The window of the little core's 2 MiB region that programs share with both workers.
+  shared = {
+    offset = "0x140000";
+    size = "0xb0000";
+  };
+}

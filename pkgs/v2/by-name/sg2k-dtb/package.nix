@@ -12,18 +12,30 @@
   # A fixed USB host instead of the fixed peripheral. dr_mode="otg" soft-locks CPU#0
   # (USB_VBUS_DET senses our own USB_VBUS_EN), so each role is its own DTB.
   usbHost ? false,
-  # Files from the board's set, appended after the top DTS and before the host fragment.
+  # Files from the board's set or the C906 workers' fragments, appended after the top DTS
+  # and before the host fragment.
   dtsFragments ? [ ],
 }:
 let
   boardDts = (import ../../firmware/dts/boards.nix).${board};
 
-  # Only the board's files, so another board's file cannot change this DTB.
+  # Only the board's files and the fragments asked for, so another board's file cannot
+  # change this DTB.
   dtsDir = builtins.path {
     name = "dts";
     path = ../../firmware/dts;
-    filter = path: _: lib.elem (baseNameOf path) boardDts.files;
+    filter = path: _: lib.elem (baseNameOf path) (boardDts.files ++ dtsFragments);
   };
+
+  # The addresses in the C906 workers' fragments, which are in no board's set.
+  workers = import ../../firmware/dts/workers.nix;
+  workerDefines = lib.concatMapStrings (d: " -D${d}") (
+    lib.optionals (lib.subtractLists boardDts.files dtsFragments != [ ]) [
+      "C906B_VECTOR=${workers.bigVector.${board}}"
+      "WORKER_SHARED_OFFSET=${workers.shared.offset}"
+      "WORKER_SHARED_SIZE=${workers.shared.size}"
+    ]
+  );
 
   topName = boardDts.top.${core};
   appended = dtsFragments ++ lib.optional usbHost boardDts.usbHost;
@@ -84,7 +96,7 @@ stdenvNoCC.mkDerivation {
       -I "$INCDIR" \
       -I "$SOPHGO_DIR" \
       -I "${dtsDir}" \
-      -undef -D__DTS__ \
+      -undef -D__DTS__${workerDefines} \
       -x assembler-with-cpp \
       ${dts} \
       -o "$TMPDTS"
@@ -103,6 +115,9 @@ stdenvNoCC.mkDerivation {
       "$TMPDTS" \
       -o "$out/sophgo/${boardDts.dtb}"
   '';
+
+  # For the checks.
+  passthru = { inherit dtsFragments; };
 
   meta = {
     description = "Device tree blob for an SG200x board and core";

@@ -54,6 +54,16 @@ else
     camera-qr = pkgs.badge-camera.passthru.tests.qr;
     core-reboot = pkgs.nix-badge-core-reboot.passthru.tests.reboot;
     dtb-licheerv-nano = import ./dtb-licheerv-nano.nix { inherit pkgs; };
+    # Every C906 worker fragment, built on the Badge's ARM device tree.
+    dtb-workers = pkgs.sg2k-dtb.override {
+      board = "nix-badge";
+      core = "arm";
+      dtsFragments = [
+        "sg200x-c906l-worker.dtsi"
+        "sg200x-c906b-worker.dtsi"
+        "sg200x-c906-worker-pair.dtsi"
+      ];
+    };
     board-licheerv-nano-riscv = import ./board-licheerv-nano.nix {
       inherit pkgs;
       sys = self.nixosConfigurations."licheerv-nano-riscv-${shortArch system}";

@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/* The little C906 as a worker of Linux on the ARM core, held at the boot firmware's vector. */
+&remoteproc {
+	compatible = "sophgo,sg200x-c906l-fixed-vector";
+	firmware-name = "sophgo/c906-rpmsg.elf";
+	memory-region = <&coprocessor_rtos>;
+	mboxes = <&mailbox 0 2>, <&mailbox 1 0>;
+	mbox-names = "tx", "rx";
+	status = "okay";
+};

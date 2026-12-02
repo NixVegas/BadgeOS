@@ -15,6 +15,9 @@ let
       secureUboot ? false,
       fitKeyCert ? null,
       coreTransfer ? false,
+      # Leave these C906 cores held at their worker vectors, for Linux on the ARM core.
+      bigCore ? false,
+      littleCore ? false,
     }:
     let
       # A sophgone without the core transfer does not take the argument.
@@ -27,12 +30,27 @@ let
         else
           lib.optionalAttrs coreTransfer { inherit coreTransfer; };
 
+      # Nor does one without the held workers.
+      workers =
+        if (bigCore || littleCore) && !(lib.functionArgs sophgone.lib.fipPolyglot ? manageBigCore) then
+          throw ''
+            nix-badge-fips: bigCore and littleCore need a sophgone.lib.fipPolyglot that holds
+            the C906 cores. Bump the sophgone input to a revision with the held workers, or
+            until then pass --override-input sophgone path:/path/to/sophgone.''
+        else
+          lib.optionalAttrs (bigCore || littleCore) {
+            manageBigCore = bigCore;
+            manageLittleCore = littleCore;
+            bigCoreAddress = (import ../../firmware/dts/workers.nix).bigVector.nix-badge;
+          };
+
       # The one benign polyglot, reused as the sign base and the exploit's chainload target.
       polyglot = callPackage sophgone.lib.fipPolyglot (
         {
           inherit secureUboot fitKeyCert;
         }
         // transfer
+        // workers
       );
 
       overflowBl2Polyglot = callPackage sophgone.lib.overflowBl2 { variant = "polyglot"; };

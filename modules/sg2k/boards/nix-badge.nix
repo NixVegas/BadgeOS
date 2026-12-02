@@ -7,6 +7,8 @@
 }:
 let
   inherit (lib) mkDefault;
+  workers = config.hardware.sg2k.remoteproc;
+  arm = config.hardware.sg2k.core == "arm";
 in
 {
   config = lib.mkIf (config.hardware.sg2k.enable && config.hardware.sg2k.board == "nix-badge") {
@@ -19,6 +21,10 @@ in
         pkgs.sg2k-dtb.override {
           board = "nix-badge";
           inherit (config.hardware.sg2k) core;
+          dtsFragments =
+            lib.optional (arm && workers.littleCore) "sg200x-c906l-worker.dtsi"
+            ++ lib.optional (arm && workers.bigCore) "sg200x-c906b-worker.dtsi"
+            ++ lib.optional (arm && workers.bigCore && workers.littleCore) "sg200x-c906-worker-pair.dtsi";
         }
       );
       firmware.fips = mkDefault (
@@ -27,6 +33,7 @@ in
           fitKeyCert = config.hardware.sg2k.fitKeyCert;
           coreTransfer =
             config.hardware.sg2k.coreSelect.enable && config.hardware.sg2k.coreSelect.backend == "software";
+          inherit (workers) bigCore littleCore;
         }
       );
 

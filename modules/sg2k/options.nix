@@ -140,6 +140,10 @@ in
     oled.enable = mkEnableOption "the I2C OLED";
     sharpPanel.enable = mkEnableOption "the Sharp memory panel as the system console";
     dsiPanel.enable = mkEnableOption "the supported ST7701 DSI panel with CST340 touchscreen and PWM backlight";
+    remoteproc = {
+      bigCore = mkEnableOption "running programs on the big C906 from ARM Linux";
+      littleCore = mkEnableOption "running programs on the little C906 from ARM Linux";
+    };
     coreSelect.enable = mkEnableOption "switching the boot core from Linux";
     coreSelect.backend = mkOption {
       type = types.enum [

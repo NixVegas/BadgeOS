@@ -22,6 +22,7 @@
     ./cache.nix
     ./usb-gadget.nix
     ./usb-role.nix
+    ./workers.nix
     ./audio.nix
     ./crossarch.nix
     ./bling.nix

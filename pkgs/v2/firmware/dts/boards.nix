@@ -1,5 +1,6 @@
 # Per board: the DTB's file name, the top DTS for each core, the USB host fragment,
-# and every file those include. A board's DTB build sees only its `files`.
+# and every file those include. A board's DTB build sees only its `files` and the C906
+# workers' fragments it is built with.
 {
   nix-badge = {
     dtb = "sg2000-nix-badge.dtb";

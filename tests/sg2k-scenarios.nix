@@ -29,6 +29,14 @@ let
     camera.enable = true;
   };
   noBar.badge.graphics.touchBar.enable = false;
+  arm.nixpkgs.hostPlatform = lib.mkForce "aarch64-linux";
+  bothWorkers.hardware.sg2k.remoteproc = {
+    bigCore = true;
+    littleCore = true;
+  };
+  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  fragmentsOf = sys: sys.config.hardware.sg2k.dtb.package.dtsFragments;
+  loads = module: sys: lib.elem module sys.config.boot.kernelModules;
   radios.hardware.sg2k.wifi = {
     onDemand = true;
     bluetooth = "sdio";
@@ -1065,4 +1073,25 @@ in
           ) config.assertions
         ) "no failed assertion names badge.cache and 10.55.0.1"
       );
+
+  # The C906 workers under Linux on the ARM core: their device tree fragments and the
+  # driver.
+  sg2k-workers = scenarioOf "sg2k-workers" [ arm bothWorkers ] (
+    sys:
+    failed sys.config
+    ++ lib.optional (
+      fragmentsOf sys != [
+        "sg200x-c906l-worker.dtsi"
+        "sg200x-c906b-worker.dtsi"
+        "sg200x-c906-worker-pair.dtsi"
+      ]
+    ) "the device tree has ${toString (fragmentsOf sys)}"
+    ++ lib.optional (!loads "sophgo_cv1800b_c906l" sys) "the worker driver does not load"
+  );
+  # Where the big core runs Linux, nothing of the workers.
+  sg2k-workers-riscv = scenarioOf "sg2k-workers-riscv" [ bothWorkers ] (
+    sys:
+    lib.optional (fragmentsOf sys != [ ]) "the device tree has fragments"
+    ++ lib.optional (loads "sophgo_cv1800b_c906l" sys) "the worker driver loads"
+  );
 }

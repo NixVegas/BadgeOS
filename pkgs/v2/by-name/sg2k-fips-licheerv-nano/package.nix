@@ -12,6 +12,9 @@
   # IRQ and reset.
   touchPads ? false,
   coreTransfer ? false,
+  # Leave these C906 cores held at their worker vectors, for Linux on the ARM core.
+  bigCore ? false,
+  littleCore ? false,
 }:
 let
   # A sophgone without the core transfer does not take the argument.
@@ -24,12 +27,27 @@ let
     else
       lib.optionalAttrs coreTransfer { inherit coreTransfer; };
 
+  # Nor does one without the held workers.
+  workersFor =
+    core:
+    if (bigCore || littleCore) && !(lib.functionArgs sophgone.lib.fsbl ? manageBigCore) then
+      throw ''
+        sg2k-fips-licheerv-nano: bigCore and littleCore need a sophgone.lib.fsbl that holds
+        the C906 cores. Bump the sophgone input to a revision with the held workers, or
+        until then pass --override-input sophgone path:/path/to/sophgone.''
+    else
+      lib.optionalAttrs (core == "arm" && (bigCore || littleCore)) {
+        manageBigCore = bigCore;
+        manageLittleCore = littleCore;
+        bigCoreAddress = (import ../../firmware/dts/workers.nix).bigVector.licheerv-nano;
+      };
+
   fsblFor =
     {
       core,
       slot ? "primary",
     }:
-    (callPackage sophgone.lib.fsbl { inherit core slot; }).overrideAttrs (old: {
+    (callPackage sophgone.lib.fsbl ({ inherit core slot; } // workersFor core)).overrideAttrs (old: {
       pname = "sg2002-licheerv-nano-fsbl-${core}" + lib.optionalString (slot != "primary") "-${slot}";
       postPatch = old.postPatch + ''
         cp -f ${./fsbl-memmap.h} build/cvi_board_memmap.h
@@ -142,6 +160,8 @@ let
         slot ? "primary",
         secureBoot,
         coreTransfer ? false,
+        # fsblFor holds the workers' flags.
+        ...
       }:
       assert !secureBoot;
       (fsblFor { inherit core slot; }).override (
