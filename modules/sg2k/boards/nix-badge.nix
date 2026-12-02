@@ -46,6 +46,10 @@ in
       oled.enable = mkDefault true;
       sharpPanel.enable = mkDefault true;
       coreSelect.enable = mkDefault true;
+      remoteproc.bigVector = mkDefault (import ../../../pkgs/v2/firmware/dts/workers.nix)
+        .bigVector.nix-badge;
+      remoteproc.littleVector = mkDefault (import ../../../pkgs/v2/firmware/dts/workers.nix)
+        .littleVector.nix-badge;
 
       display.drmDevice = mkDefault "/dev/dri/badge-hdmi";
       hdmi.audio = mkDefault true;

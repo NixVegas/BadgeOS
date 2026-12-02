@@ -53,7 +53,9 @@ else
     panel-touch = pkgsPatched.panel-touch-tests;
     camera-qr = pkgs.badge-camera.passthru.tests.qr;
     core-reboot = pkgs.nix-badge-core-reboot.passthru.tests.reboot;
+    sg2k-workerctl = pkgs.sg2k-workerctl.passthru.tests.session;
     dtb-licheerv-nano = import ./dtb-licheerv-nano.nix { inherit pkgs; };
+    sg2k-worker = pkgs.sg2k-worker;
     # Every C906 worker fragment, built on the Badge's ARM device tree.
     dtb-workers = pkgs.sg2k-dtb.override {
       board = "nix-badge";

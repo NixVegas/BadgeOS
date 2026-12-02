@@ -35,6 +35,7 @@ let
     littleCore = true;
   };
   failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  firmwareOf = sys: map nameOf (lib.concatLists sys.options.hardware.firmware.definitions);
   fragmentsOf = sys: sys.config.hardware.sg2k.dtb.package.dtsFragments;
   loads = module: sys: lib.elem module sys.config.boot.kernelModules;
   radios.hardware.sg2k.wifi = {
@@ -1074,8 +1075,8 @@ in
         ) "no failed assertion names badge.cache and 10.55.0.1"
       );
 
-  # The C906 workers under Linux on the ARM core: their device tree fragments and the
-  # driver.
+  # The C906 workers under Linux on the ARM core: their device tree fragments, the
+  # driver, the session socket and each core's echo program.
   sg2k-workers = scenarioOf "sg2k-workers" [ arm bothWorkers ] (
     sys:
     failed sys.config
@@ -1087,6 +1088,13 @@ in
       ]
     ) "the device tree has ${toString (fragmentsOf sys)}"
     ++ lib.optional (!loads "sophgo_cv1800b_c906l" sys) "the worker driver does not load"
+    ++ lib.optional (!sys.config.systemd.sockets ? sg2k-worker) "no session socket"
+    ++ map (p: "no ${p}") (
+      lib.subtractLists (firmwareOf sys) [
+        "c906-rpmsg"
+        "c906b-rpmsg"
+      ]
+    )
   );
   # Where the big core runs Linux, nothing of the workers.
   sg2k-workers-riscv = scenarioOf "sg2k-workers-riscv" [ bothWorkers ] (

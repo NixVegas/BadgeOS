@@ -6,6 +6,11 @@
     nix-badge = "0x90200000";
     licheerv-nano = "0x87000000";
   };
+  # Where each board's firmware holds the little C906: the start of its 2 MiB region.
+  littleVector = {
+    nix-badge = "0x9fe00000";
+    licheerv-nano = "0x8fe00000";
+  };
   # The window of the little core's 2 MiB region that programs share with both workers.
   shared = {
     offset = "0x140000";

@@ -12,5 +12,49 @@ hardware.sg2k.remoteproc.littleCore = true;
 Both options change the device tree and the boot firmware, so update the firmware together
 with the system. On a RISC-V boot they do nothing.
 
-With both workers on, `/dev/worker-memory` maps 704 KiB that all three cores share, open
-to the `dialout` group.
+## The workers from a shell
+
+Each worker comes with a program that sends back whatever it is sent:
+
+```console
+$ sg2k-workerctl list
+c906l offline sophgo/c906-rpmsg.elf
+c906b offline sophgo/c906b-rpmsg.elf
+$ sudo sg2k-workerctl start c906l
+$ sg2k-workerctl send c906l hello
+hello
+$ sudo sg2k-workerctl stop c906l
+```
+
+`sudo sg2k-workerctl load c906l sophgo/other.elf` selects another installed program for a
+stopped worker. A running worker's console is `/dev/worker-c906l` or `/dev/worker-c906b`,
+open to the `dialout` group. A crashed worker restarts by itself once its console is
+closed, and the kernel log names the cause. After a fourth crash within a minute it stays
+`crashed` until it is stopped or started by hand.
+
+## Writing a program
+
+`pkgs.sg2k-worker` builds a program from C sources that define `sg2k_worker_message` (see
+its `worker.h`), which gets each message written to the console and returns the reply:
+
+```nix
+hardware.firmware = [
+  (pkgs.sg2k-worker.override {
+    firmwareName = "my-worker";
+    sources = [ ./my-worker.c ];
+  })
+];
+```
+
+A program for the big core also takes `inherit (config.hardware.sg2k.remoteproc)
+bigVector;`. Programs run without an operating system, and with the data cache off unless
+they turn it on.
+
+A program on the ARM core takes a worker for itself with `sg2k-worker-session.h`, in
+`pkgs.sg2k-workerctl.include`: `sg2k_worker_hold` stops the worker and selects a program,
+and `sg2k_worker_start` runs it. Other programs are refused until it exits, and the worker
+then gets its previous program back.
+
+With both workers on, `/dev/worker-memory` (group `dialout`) maps 704 KiB that all three
+cores share. A worker program gets the same memory from `sg2k_shared()`; on the big core
+it also has to be built with `littleVector`.

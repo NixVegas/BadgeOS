@@ -47,6 +47,10 @@ in
       ethernet.enable = mkDefault true;
       wifi.enable = mkDefault true;
       wifi.bluetooth = mkDefault "none";
+      remoteproc.bigVector = mkDefault (import ../../../pkgs/v2/firmware/dts/workers.nix)
+        .bigVector.licheerv-nano;
+      remoteproc.littleVector = mkDefault (import ../../../pkgs/v2/firmware/dts/workers.nix)
+        .littleVector.licheerv-nano;
       usb.gadget.product = mkDefault "LicheeRV Nano (NCM)";
     };
   };

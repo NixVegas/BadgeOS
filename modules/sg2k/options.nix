@@ -143,6 +143,16 @@ in
     remoteproc = {
       bigCore = mkEnableOption "running programs on the big C906 from ARM Linux";
       littleCore = mkEnableOption "running programs on the little C906 from ARM Linux";
+      bigVector = mkOption {
+        type = types.str;
+        internal = true;
+        description = "Start address at which the boot firmware holds the big C906 in reset.";
+      };
+      littleVector = mkOption {
+        type = types.str;
+        internal = true;
+        description = "Start address at which the boot firmware holds the little C906 in reset.";
+      };
     };
     coreSelect.enable = mkEnableOption "switching the boot core from Linux";
     coreSelect.backend = mkOption {
