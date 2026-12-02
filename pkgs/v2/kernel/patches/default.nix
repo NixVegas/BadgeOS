@@ -156,6 +156,11 @@ in
     name = "cv1800-mailbox-host";
     patch = ./cv1800-mailbox-host.patch;
   }
+  # After 0037: fixed-address C906 workers for the driver 0023 creates.
+  {
+    name = "sophgo-c906-fixed-vector";
+    patch = ./sg200x-c906-fixed-vector.patch;
+  }
 
   # Lets the I2S pads take a pin state, so the HDMI audio card can probe.
   {

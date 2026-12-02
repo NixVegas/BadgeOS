@@ -1,0 +1,482 @@
+remoteproc: sophgo: run C906 workers at a loader-installed vector
+
+Add two compatibles for a C906 whose reset vector the boot loader installed
+at the start of a 2 MiB no-map region: the little C906L, and the big C906B
+with its power word. The driver loads an ELF there, starts and stops the
+hart by its reset line, carries rpmsg over two mailbox doorbells, and
+reports a worker's trap as a crash and in a uevent. Recovery is left to
+user space, because it removes rpmsg devices that have to be closed first.
+The C906B is asked to go quiet before its transport is torn down. Both
+nodes take firmware-name, memory-region (the 2 MiB region), resets and two
+mboxes named tx and rx. The stock remove callback goes: it deleted a
+device-managed rproc a second time.
+This is a BadgeOS-local patch, not for upstream.
+
+---
+--- a/drivers/remoteproc/sophgo_cv1800b_c906l.c
++++ b/drivers/remoteproc/sophgo_cv1800b_c906l.c
+@@ -4,14 +4,20 @@
+  */
+ 
+ #include <linux/bits.h>
++#include <linux/delay.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/mailbox_client.h>
+ #include <linux/mfd/syscon.h>
+ #include <linux/module.h>
++#include <linux/of_address.h>
+ #include <linux/of_device.h>
+ #include <linux/of_reserved_mem.h>
+ #include <linux/platform_device.h>
+ #include <linux/remoteproc.h>
+ #include <linux/reset.h>
+ #include <linux/regmap.h>
++#include <linux/sizes.h>
+ 
+ #include "remoteproc_internal.h"
+ 
+@@ -20,6 +26,47 @@
+ 
+ #define CV1800B_SYS_C906L_BOOTADDR_REG	0x20
+ 
++/*
++ * A fixed-vector worker's first megabyte, as offsets from the vector: the
++ * firmware, the words the driver and the worker exchange, then two vrings.
++ */
++#define SG2K_CONFIG		0x7f000
++#define SG2K_CONFIG_MAGIC	0x53474931	/* SGI1 */
++#define SG2K_CONFIG_TARGET	0x7f004
++#define SG2K_CONFIG_TX		0x7f008
++#define SG2K_CONFIG_RX		0x7f00c
++#define SG2K_TRAP_CAUSE		0x7f020
++#define SG2K_TRAP_PC		0x7f028
++#define SG2K_TRAP_VALUE		0x7f030
++#define SG2K_SIGNATURE		0x7f080
++#define SG2K_SIGNATURE_MAGIC	0x31444c43	/* CLD1 */
++#define SG2K_REQUEST		0x7f098
++#define SG2K_ACK		0x7f09c
++#define SG2K_VRING		SZ_512K
++#define SG2K_VRING_BYTES	SZ_64K
++
++/* What a worker puts in its mailbox slot. */
++#define SG2K_MSG_KICK		3
++#define SG2K_MSG_TRAP		0x43525348	/* HSRC */
++
++/* The mailbox's numbers for the three cores, and its last channel. */
++#define SG2K_CPU_A53		0
++#define SG2K_CPU_C906B		1
++#define SG2K_CPU_C906L		2
++#define SG2K_MBOX_LAST		7
++
++/* The C906B's power requests, and what an off request settles at. */
++#define SG2K_POWER_OFF		0x30001
++#define SG2K_POWER_OFF_DONE	1
++#define SG2K_POWER_ISOLATED	0x30007
++#define SG2K_POWER_ON		0x30006
++
++struct sg2k_core {
++	const char *name;
++	unsigned int target;
++	bool managed_power;
++};
++
+ /**
+  * struct cv1800b_c906l - C906L remoteproc structure
+  * @dev: private pointer to the device
+@@ -32,6 +79,17 @@
+ 	struct reset_control *reset;
+ 	struct rproc *rproc;
+ 	struct regmap *syscon;
++	/* private: the fixed-vector cores */
++	void __iomem *power;
++	struct mbox_client client;
++	struct mbox_chan *tx, *rx;
++	phys_addr_t base;
++	void __iomem *ram;
++	u32 target, tx_channel, rx_channel;
++	u64 kick[2];
++	u32 session;
++	struct rproc_subdev guard;
++	bool guard_added, connected;
+ };
+ 
+ static int cv1800b_c906l_mem_alloc(struct rproc *rproc,
+@@ -167,10 +225,319 @@
+ 	.get_boot_addr = rproc_elf_get_boot_addr,
+ };
+ 
++static void sg2k_receive(struct mbox_client *client, void *message)
++{
++	struct cv1800b_c906l *remote = container_of(client, struct cv1800b_c906l, client);
++	char *trap[] = { "EVENT=trap", NULL };
++	u64 id;
++
++	memcpy(&id, message, sizeof(id));
++	if (id == SG2K_MSG_TRAP) {
++		rmb();
++		dev_err(&remote->rproc->dev, "remote trap cause=%#llx pc=%#llx value=%#llx\n",
++			readq(remote->ram + SG2K_TRAP_CAUSE),
++			readq(remote->ram + SG2K_TRAP_PC),
++			readq(remote->ram + SG2K_TRAP_VALUE));
++		rproc_report_crash(remote->rproc, RPROC_FATAL_ERROR);
++		kobject_uevent_env(&remote->rproc->dev.kobj, KOBJ_CHANGE, trap);
++	} else if (id == SG2K_MSG_KICK) {
++		rproc_vq_interrupt(remote->rproc, 0);
++		rproc_vq_interrupt(remote->rproc, 1);
++	}
++}
++
++static void sg2k_kick(struct rproc *rproc, int vqid)
++{
++	struct cv1800b_c906l *remote = rproc->priv;
++	int ret;
++
++	if (vqid < 0 || vqid >= ARRAY_SIZE(remote->kick))
++		return;
++	/* The mailbox framework can queue the pointer past this call. */
++	wmb();
++	ret = mbox_send_message(remote->tx, &remote->kick[vqid]);
++	if (ret < 0)
++		dev_err_ratelimited(&rproc->dev, "mailbox kick %d failed (%d)\n", vqid, ret);
++}
++
++static void *sg2k_da_to_va(struct rproc *rproc, u64 da, size_t len, bool *is_iomem)
++{
++	struct cv1800b_c906l *remote = rproc->priv;
++
++	/* C906B ELFs use the physical boot vector. Little-core ELFs use DA zero. */
++	if (remote->power) {
++		if (da < remote->base)
++			return NULL;
++		da -= remote->base;
++	}
++	if (da >= SG2K_CONFIG || len > SG2K_CONFIG - da)
++		return NULL;
++	if (is_iomem)
++		*is_iomem = true;
++	return (void __force *)remote->ram + da;
++}
++
++static int sg2k_quiesce(struct cv1800b_c906l *remote)
++{
++	u32 ack;
++
++	writel(0, remote->ram + SG2K_REQUEST);
++	return readl_poll_timeout(remote->ram + SG2K_ACK, ack, !ack, 50, 500000);
++}
++
++static void sg2k_guard_stop(struct rproc_subdev *guard, bool crashed)
++{
++	struct cv1800b_c906l *remote = container_of(guard, struct cv1800b_c906l, guard);
++
++	/*
++	 * Runs before virtio removes its DMA pool, including on a real stop. A worker
++	 * without a session cannot be asked to go quiet, and neither can one that has
++	 * trapped: it sits in wfi and can never answer. Both are held in reset here
++	 * without a word, so only a worker that had a session and did not end it warns.
++	 */
++	if (!remote->connected || crashed) {
++		reset_control_assert(remote->reset);
++	} else if (sg2k_quiesce(remote)) {
++		dev_warn(&remote->rproc->dev,
++			 "the worker did not end its session; holding it in reset\n");
++		reset_control_assert(remote->reset);
++	}
++}
++
++static void sg2k_add_guard(struct rproc *rproc)
++{
++	struct cv1800b_c906l *remote = rproc->priv;
++
++	if (remote->guard_added)
++		return;
++	remote->guard.stop = sg2k_guard_stop;
++	rproc_add_subdev(rproc, &remote->guard);
++	remote->guard_added = true;
++}
++
++static int sg2k_unprepare(struct rproc *rproc)
++{
++	struct cv1800b_c906l *remote = rproc->priv;
++
++	if (remote->guard_added) {
++		rproc_remove_subdev(rproc, &remote->guard);
++		remote->guard_added = false;
++	}
++	return 0;
++}
++
++static int sg2k_prepare(struct rproc *rproc)
++{
++	struct cv1800b_c906l *remote = rproc->priv;
++	int i, ret;
++
++	ret = reset_control_assert(remote->reset);
++	if (ret)
++		return ret;
++	writel(0, remote->ram + SG2K_SIGNATURE);
++	writel(0, remote->ram + SG2K_REQUEST);
++	for (i = 0; i < 2; i++) {
++		size_t offset = SG2K_VRING + i * SG2K_VRING_BYTES;
++		phys_addr_t addr = remote->base + offset;
++		struct rproc_mem_entry *mem;
++
++		mem = rproc_mem_entry_init(&rproc->dev, (void __force *)remote->ram + offset,
++					   addr, SG2K_VRING_BYTES, addr, NULL, NULL,
++					   "vdev0vring%d", i);
++		if (!mem)
++			return -ENOMEM;
++		rproc_add_carveout(rproc, mem);
++	}
++	/* virtio_rpmsg allocates its buffers with the host DMA API. */
++	return 0;
++}
++
++static void sg2k_configure(struct cv1800b_c906l *remote)
++{
++	writel(remote->target, remote->ram + SG2K_CONFIG_TARGET);
++	writel(remote->tx_channel, remote->ram + SG2K_CONFIG_TX);
++	writel(remote->rx_channel, remote->ram + SG2K_CONFIG_RX);
++	writel(SG2K_CONFIG_MAGIC, remote->ram + SG2K_CONFIG);
++	wmb();
++}
++
++static int sg2k_connect(struct rproc *rproc)
++{
++	struct cv1800b_c906l *remote = rproc->priv;
++	u32 val;
++	int ret;
++
++	ret = readl_poll_timeout(remote->ram + SG2K_SIGNATURE, val,
++				 val == SG2K_SIGNATURE_MAGIC, 50, 100000);
++	if (ret)
++		return ret;
++	sg2k_configure(remote);
++	if (!++remote->session)
++		++remote->session;
++	writel(remote->session, remote->ram + SG2K_REQUEST);
++	ret = readl_poll_timeout(remote->ram + SG2K_ACK, val,
++				 val == remote->session, 50, 100000);
++	if (ret) {
++		sg2k_quiesce(remote);
++		return ret;
++	}
++	remote->connected = true;
++	sg2k_add_guard(rproc);
++	return 0;
++}
++
++/* C906B must be held whenever its isolation or power request changes. */
++static int sg2k_power_word(struct cv1800b_c906l *remote, u32 request, u32 expected)
++{
++	u32 val;
++
++	writel(request, remote->power);
++	return readl_poll_timeout(remote->power, val, val == expected, 50, 100000);
++}
++
++static int sg2k_stop(struct rproc *rproc)
++{
++	struct cv1800b_c906l *remote = rproc->priv;
++	int ret = reset_control_assert(remote->reset);
++
++	if (!ret && remote->power) {
++		msleep(800);
++		ret = sg2k_power_word(remote, SG2K_POWER_OFF, SG2K_POWER_OFF_DONE);
++	}
++	return ret;
++}
++
++static int sg2k_start(struct rproc *rproc)
++{
++	struct cv1800b_c906l *remote = rproc->priv;
++	int ret;
++
++	if (rproc->bootaddr != (remote->power ? remote->base : 0))
++		return -EINVAL;
++	remote->connected = false;
++	if (remote->power) {
++		/* Crash recovery restarts without prepare; discard the previous handshake. */
++		writel(0, remote->ram + SG2K_SIGNATURE);
++		writel(0, remote->ram + SG2K_REQUEST);
++		writel(0, remote->ram + SG2K_ACK);
++		ret = sg2k_power_word(remote, SG2K_POWER_ISOLATED, SG2K_POWER_ISOLATED);
++		if (!ret) {
++			msleep(800);
++			ret = sg2k_power_word(remote, SG2K_POWER_ON, SG2K_POWER_ON);
++		}
++		if (ret) {
++			sg2k_stop(rproc);
++			return ret;
++		}
++		msleep(800);
++	}
++	sg2k_configure(remote);
++	ret = reset_control_deassert(remote->reset);
++	if (ret && remote->power)
++		sg2k_stop(rproc);
++	if (!ret && remote->power) {
++		ret = sg2k_connect(rproc);
++		if (ret)
++			sg2k_stop(rproc);
++	} else if (!ret) {
++		sg2k_add_guard(rproc);
++	}
++	return ret;
++}
++
++static const struct rproc_ops sg2k_ops = {
++	.prepare = sg2k_prepare,
++	.unprepare = sg2k_unprepare,
++	.start = sg2k_start,
++	.stop = sg2k_stop,
++	.da_to_va = sg2k_da_to_va,
++	.kick = sg2k_kick,
++};
++
++static void sg2k_free_channel(void *chan)
++{
++	mbox_free_channel(chan);
++}
++
++static int sg2k_fixed_init(struct platform_device *pdev, struct rproc *rproc)
++{
++	struct device *dev = &pdev->dev;
++	const struct sg2k_core *core = device_get_match_data(dev);
++	struct device_node *np;
++	struct of_phandle_args args;
++	u32 tx_channel, rx_channel;
++	struct resource resource;
++	struct cv1800b_c906l *remote = rproc->priv;
++	int ret;
++
++	ret = of_parse_phandle_with_args(dev->of_node, "mboxes", "#mbox-cells", 0, &args);
++	if (ret)
++		return ret;
++	of_node_put(args.np);
++	if (args.args_count != 2 || args.args[0] > SG2K_MBOX_LAST ||
++	    args.args[1] != core->target)
++		return -EINVAL;
++	tx_channel = args.args[0];
++	ret = of_parse_phandle_with_args(dev->of_node, "mboxes", "#mbox-cells", 1, &args);
++	if (ret)
++		return ret;
++	of_node_put(args.np);
++	if (args.args_count != 2 || args.args[1] != SG2K_CPU_A53 ||
++	    args.args[0] > SG2K_MBOX_LAST || args.args[0] == tx_channel)
++		return -EINVAL;
++	rx_channel = args.args[0];
++	np = of_parse_phandle(dev->of_node, "memory-region", 0);
++	if (!np)
++		return -EINVAL;
++	ret = of_property_read_bool(np, "no-map") ?
++		of_address_to_resource(np, 0, &resource) : -EINVAL;
++	of_node_put(np);
++	if (ret || resource_size(&resource) != SZ_2M)
++		return -EINVAL;
++	rproc->auto_boot = false;
++	/*
++	 * Recovery removes the worker's rpmsg devices under whoever has them open.
++	 * User space, told of a trap by a uevent, closes them and then asks for it.
++	 */
++	rproc->recovery_disabled = true;
++	if (core->managed_power) {
++		remote->power = devm_platform_ioremap_resource(pdev, 0);
++		if (IS_ERR(remote->power))
++			return PTR_ERR(remote->power);
++	}
++	remote->base = resource.start;
++	remote->target = core->target;
++	remote->tx_channel = tx_channel;
++	remote->rx_channel = rx_channel;
++	/* Map only the firmware and vring portion of the reservation. */
++	remote->ram = devm_ioremap_wc(dev, resource.start, SZ_1M);
++	if (!remote->ram)
++		return -ENOMEM;
++	remote->client.dev = dev;
++	remote->client.rx_callback = sg2k_receive;
++	remote->kick[1] = 1;
++	remote->tx = mbox_request_channel_byname(&remote->client, "tx");
++	if (IS_ERR(remote->tx))
++		return dev_err_probe(dev, PTR_ERR(remote->tx), "tx mailbox\n");
++	ret = devm_add_action_or_reset(dev, sg2k_free_channel, remote->tx);
++	if (ret)
++		return ret;
++	remote->rx = mbox_request_channel_byname(&remote->client, "rx");
++	if (IS_ERR(remote->rx))
++		return dev_err_probe(dev, PTR_ERR(remote->rx), "rx mailbox\n");
++	return devm_add_action_or_reset(dev, sg2k_free_channel, remote->rx);
++}
++
++static const struct sg2k_core c906l = { .name = "c906l", .target = SG2K_CPU_C906L };
++static const struct sg2k_core managed_big = {
++	.name = "c906b", .target = SG2K_CPU_C906B, .managed_power = true,
++};
++
+ static int cv1800b_c906l_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct device_node *np = dev->of_node;
++	const struct sg2k_core *core = device_get_match_data(dev);
+ 	struct cv1800b_c906l *priv;
+ 	struct rproc *rproc;
+ 	const char *fw_name;
+@@ -180,7 +547,8 @@
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "No firmware filename given\n");
+ 
+-	rproc = devm_rproc_alloc(dev, dev_name(dev), &cv1800b_c906l_ops,
++	rproc = devm_rproc_alloc(dev, core ? core->name : dev_name(dev),
++				 core ? &sg2k_ops : &cv1800b_c906l_ops,
+ 				 fw_name, sizeof(*priv));
+ 	if (!rproc)
+ 		return dev_err_probe(dev, -ENOMEM,
+@@ -192,9 +560,15 @@
+ 	priv->dev = dev;
+ 	priv->rproc = rproc;
+ 
+-	priv->syscon = syscon_regmap_lookup_by_phandle(np, "sophgo,syscon");
+-	if (IS_ERR(priv->syscon))
+-		return PTR_ERR(priv->syscon);
++	if (core) {
++		ret = sg2k_fixed_init(pdev, rproc);
++		if (ret)
++			return ret;
++	} else {
++		priv->syscon = syscon_regmap_lookup_by_phandle(np, "sophgo,syscon");
++		if (IS_ERR(priv->syscon))
++			return PTR_ERR(priv->syscon);
++	}
+ 
+ 	priv->reset = devm_reset_control_get_exclusive(dev, NULL);
+ 	if (IS_ERR(priv->reset))
+@@ -214,22 +588,25 @@
+ 	return 0;
+ }
+ 
+-static void cv1800b_c906l_remove(struct platform_device *pdev)
++static void sg2k_shutdown(struct platform_device *pdev)
+ {
+ 	struct rproc *rproc = platform_get_drvdata(pdev);
+ 
+-	rproc_del(rproc);
++	if (device_get_match_data(&pdev->dev) && rproc->state == RPROC_RUNNING)
++		rproc_shutdown(rproc);
+ }
+ 
+ static const struct of_device_id cv1800b_c906l_of_match[] = {
+ 	{ .compatible = "sophgo,cv1800b-c906l" },
++	{ .compatible = "sophgo,sg200x-c906l-fixed-vector", .data = &c906l },
++	{ .compatible = "sophgo,sg2000-c906b", .data = &managed_big },
+ 	{ /* sentinel */ },
+ };
+ MODULE_DEVICE_TABLE(of, cv1800b_c906l_of_match);
+ 
+ static struct platform_driver cv1800b_c906l_driver = {
+ 	.probe = cv1800b_c906l_probe,
+-	.remove = cv1800b_c906l_remove,
++	.shutdown = sg2k_shutdown,
+ 	.driver = {
+ 		.name = "cv1800b-c906l",
+ 		.of_match_table = cv1800b_c906l_of_match,
