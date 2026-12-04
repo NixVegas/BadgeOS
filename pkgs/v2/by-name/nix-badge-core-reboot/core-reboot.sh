@@ -20,7 +20,15 @@ device=$(findmnt -rn -M "$boot" -o SOURCE)
 disk=${BASH_REMATCH[1]}
 [[ $(cat "$sys/class/block/$disk/device/type") == SD ]] || die "BOOT is not on SD"
 [[ $(findmnt -rn -M "$boot" -o FSTYPE) == vfat ]] || die "BOOT is not FAT"
-case " $(cat "$cmdline") " in *' nixbadge.bootmedium=1 '*) ;; *) die "not booted from SD";; esac
+arguments=" $(cat "$cmdline") "
+case "$arguments" in *' nixbadge.bootmedium=1 '*) ;; *) die "not booted from SD";; esac
+# Only an ARM start can pass the boot on. ok on RISC-V means this boot was passed over.
+[[ $arguments =~ \ nixbadge\.coreswap=([a-z]+)\  ]] || die "the firmware does not report which core this board powers on into"
+case $(uname -m):${BASH_REMATCH[1]} in
+    aarch64:native|aarch64:timeout|aarch64:retained|riscv64:ok) ;;
+    riscv64:native) die "this board powers on into RISC-V, and only a board that powers on into ARM can change core";;
+    *) die "the firmware does not say which core this board powers on into (nixbadge.coreswap=${BASH_REMATCH[1]})";;
+esac
 [[ -n $firmware && -r $firmware ]] || die "core-transfer firmware package is not configured"
 firmware_hash=$(sha256sum "$firmware" | cut -d ' ' -f 1)
 [[ $(sha256sum "$boot/fip.bin" | cut -d ' ' -f 1) == "$firmware_hash" ]] || die "installed firmware is not this system's core-switch firmware"

@@ -63,6 +63,7 @@ unsigned polyglot firmware, which can pass the boot to the other core from the S
 The board stays strapped to ARM and needs both cores' payloads in both SD slots.
 Deploying the generation installs its firmware the usual way, through the bootloader.
 Secure boot isn't supported with this backend.
+On a board that powers on into RISC-V the reboot helper refuses and says why.
 
 The reboot helper runs as root. Before it changes a boot marker, it checks that BOOT is
 the SD card's FAT partition, that the board booted from the card, that the installed
