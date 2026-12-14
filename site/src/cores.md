@@ -67,9 +67,9 @@ Secure boot isn't supported with this backend.
 The reboot helper runs as root. Before it changes a boot marker, it checks that BOOT is
 the SD card's FAT partition, that the board booted from the card, that the installed
 firmware is this generation's, and that every payload is there. It saves the old request
-and pending files in a new `/boot/core-reboot-*.orig` directory, flushes the card and
-reboots. If a step fails it puts the old markers back, and it refuses a second request
-while one is running.
+and pending files in `/boot/core-reboot.orig`, which it replaces on every request, flushes
+the card and reboots. If a step fails it puts the old markers back, and it refuses a
+second request while one is running.
 
 A RISC-V request is for the next boot only. The firmware keeps its pending marker as a
 guard against a failed boot, and nothing in BadgeOS marks the RISC-V boot good, so the

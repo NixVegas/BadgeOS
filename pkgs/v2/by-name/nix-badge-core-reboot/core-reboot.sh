@@ -38,8 +38,11 @@ if [[ $operation == check ]]; then
 fi
 
 # Keep a recovery copy even when a later step fails. A power cut before publication
-# leaves no request; the ARM strap remains the recovery path.
-backup=$(mktemp -d "$boot/core-reboot-XXXXXXXX.orig")
+# leaves no request; the ARM strap remains the recovery path. One directory, replaced
+# on every request: a new one per request fills the partition.
+backup=$boot/core-reboot.orig
+rm -rf -- "$backup"
+mkdir -- "$backup"
 for name in coreswap.request coreswap.pending; do
     if [[ -e $boot/$name ]]; then
         cp -- "$boot/$name" "$backup/$name"

@@ -8,7 +8,7 @@ import tempfile
 source = (Path(__file__).resolve().parents[1] / 'core-reboot.sh').read_text()
 
 
-def case(name, target='riscv', operation='reboot', markers=True, failure=None):
+def case(name, target='riscv', operation='reboot', markers=True, failure=None, requests=1):
     with tempfile.TemporaryDirectory() as directory:
         p = Path(directory)
         boot = p / 'boot'
@@ -49,11 +49,12 @@ def case(name, target='riscv', operation='reboot', markers=True, failure=None):
         command('systemctl', 'echo "$*" >> ' + shlex.quote(str(p/'reboots')) + '\nexit ' + ('1' if failure == 'reboot' else '0') + '\n')
         if failure == 'publish': command('mv', 'exit 1\n')
         env = dict(os.environ, PATH=str(bin) + ':' + os.environ['PATH'])
-        r = subprocess.run(['bash', str(p/'helper'), operation, target], env=env, capture_output=True, text=True)
         expected_failure = failure is not None or target not in ('arm', 'riscv')
-        assert (r.returncode != 0) == expected_failure, (name, r.stdout, r.stderr)
+        for _ in range(requests):
+            r = subprocess.run(['bash', str(p/'helper'), operation, target], env=env, capture_output=True, text=True)
+            assert (r.returncode != 0) == expected_failure, (name, r.stdout, r.stderr)
         after = {x: (boot/x).read_bytes() for x in before if (boot/x).exists()}
-        backups = list(boot.glob('core-reboot-*.orig'))
+        backups = list(boot.glob('core-reboot*.orig'))
         if operation == 'check' or expected_failure:
             assert after == before, (name, after, before)
         elif target == 'arm':
@@ -73,6 +74,7 @@ case('read-only preflight', operation='check')
 case('ARM clears request and pending with backups', target='arm')
 case('new RISC-V request', markers=False)
 case('explicit RISC-V retry archives pending')
+case('repeated requests keep one archive', markers=False, requests=10)
 case('reboot refusal rolls back markers', failure='reboot')
 case('publication failure rolls back markers', failure='publish')
 case('unknown firmware refused', failure='hash')
