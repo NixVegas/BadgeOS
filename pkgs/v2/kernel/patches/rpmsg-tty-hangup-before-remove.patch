@@ -1,0 +1,101 @@
+tty: rpmsg: hang up before the channel's endpoint is freed
+
+rpmsg_tty_remove() asks for a hangup that a work item carries out later,
+and returns. The rpmsg core then frees the channel's endpoint, and a
+remote processor that is stopping frees the virtio transport under it. A
+process that still has the tty open can be inside rpmsg_tty_write() at
+that moment, or enter it afterwards, and rpmsg_trysend() then works on
+freed memory: recovering a C906 worker under a writer ended in
+mutex_unlock() on the freed transport.
+
+Clear the port's rpmsg device under a mutex that open, write and
+write_room take, so that each fails once the channel is gone, and hang up
+synchronously with tty_port_tty_vhangup(), as cdc-acm and usb-serial do
+on disconnect.
+
+---
+--- a/drivers/tty/rpmsg_tty.c
++++ b/drivers/tty/rpmsg_tty.c
+@@ -29,7 +29,8 @@
+ struct rpmsg_tty_port {
+ 	struct tty_port		port;	 /* TTY port data */
+ 	int			id;	 /* TTY rpmsg index */
+-	struct rpmsg_device	*rpdev;	 /* rpmsg device */
++	struct mutex		lock;	 /* protects rpdev against remove */
++	struct rpmsg_device	*rpdev;	 /* rpmsg device, NULL once it is removed */
+ };
+ 
+ static int rpmsg_tty_cb(struct rpmsg_device *rpdev, void *data, int len, void *priv, u32 src)
+@@ -65,6 +66,14 @@
+ 
+ static int rpmsg_tty_open(struct tty_struct *tty, struct file *filp)
+ {
++	struct rpmsg_tty_port *cport = tty->driver_data;
++
++	/* A hung-up tty can be opened again until its device is unregistered. */
++	scoped_guard(mutex, &cport->lock) {
++		if (!cport->rpdev)
++			return -ENODEV;
++	}
++
+ 	return tty_port_open(tty->port, tty, filp);
+ }
+ 
+@@ -81,7 +90,10 @@
+ 	int msg_max_size, msg_size;
+ 	int ret;
+ 
++	guard(mutex)(&cport->lock);
+ 	rpdev = cport->rpdev;
++	if (!rpdev)
++		return -ENODEV;
+ 
+ 	msg_max_size = rpmsg_get_mtu(rpdev->ept);
+ 	if (msg_max_size < 0)
+@@ -107,6 +119,10 @@
+ 	struct rpmsg_tty_port *cport = tty->driver_data;
+ 	int size;
+ 
++	guard(mutex)(&cport->lock);
++	if (!cport->rpdev)
++		return 0;
++
+ 	size = rpmsg_get_mtu(cport->rpdev->ept);
+ 	if (size < 0)
+ 		return 0;
+@@ -181,6 +197,8 @@
+ 
+ 	tty_port_init(&cport->port);
+ 	cport->port.ops = &rpmsg_tty_port_ops;
++	mutex_init(&cport->lock);
++	cport->rpdev = rpdev;
+ 
+ 	tty_dev = tty_port_register_device(&cport->port, rpmsg_tty_driver,
+ 					   cport->id, dev);
+@@ -190,8 +208,6 @@
+ 		return ret;
+ 	}
+ 
+-	cport->rpdev = rpdev;
+-
+ 	dev_set_drvdata(dev, cport);
+ 
+ 	dev_dbg(dev, "New channel: 0x%x -> 0x%x: " RPMSG_TTY_NAME "%d\n",
+@@ -206,8 +222,15 @@
+ 
+ 	dev_dbg(&rpdev->dev, "Removing rpmsg tty device %d\n", cport->id);
+ 
+-	/* User hang up to release the tty */
+-	tty_port_tty_hangup(&cport->port, false);
++	/* Later opens and writes fail; a write under way ends before the lock is had. */
++	scoped_guard(mutex, &cport->lock)
++		cport->rpdev = NULL;
++
++	/*
++	 * Hang up synchronously: the endpoint is freed when this function returns, and
++	 * a hangup left to a work item lets a writer reach it after that.
++	 */
++	tty_port_tty_vhangup(&cport->port);
+ 
+ 	tty_unregister_device(rpmsg_tty_driver, cport->id);
+ 

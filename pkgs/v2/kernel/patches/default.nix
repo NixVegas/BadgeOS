@@ -161,6 +161,11 @@ in
     name = "sophgo-c906-fixed-vector";
     patch = ./sg200x-c906-fixed-vector.patch;
   }
+  # A worker's console: a write after its channel was removed used freed memory.
+  {
+    name = "rpmsg-tty-hangup-before-remove";
+    patch = ./rpmsg-tty-hangup-before-remove.patch;
+  }
 
   # Lets the I2S pads take a pin state, so the HDMI audio card can probe.
   {
