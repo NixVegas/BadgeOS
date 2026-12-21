@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * With both workers, programs map the part of the little core's region that all three
+ * cores share.
+ */
+/ {
+	worker-memory {
+		compatible = "badge,shared-memory";
+		label = "worker-memory";
+		memory-region = <&coprocessor_rtos>;
+		badge,window = <WORKER_SHARED_OFFSET WORKER_SHARED_SIZE>;
+	};
+};

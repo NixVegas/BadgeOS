@@ -151,6 +151,22 @@ in
     patch = "${ap}/0028-nvmem-Add-Sophgo-eFuse-driver-DRIVER-ONLY.patch";
   }
 
+  # The stock mailbox driver receives only on the C906B, under RISC-V Linux.
+  {
+    name = "cv1800-mailbox-host";
+    patch = ./cv1800-mailbox-host.patch;
+  }
+  # After 0037: fixed-address C906 workers for the driver 0023 creates.
+  {
+    name = "sophgo-c906-fixed-vector";
+    patch = ./sg200x-c906-fixed-vector.patch;
+  }
+  # A worker's console: a write after its channel was removed used freed memory.
+  {
+    name = "rpmsg-tty-hangup-before-remove";
+    patch = ./rpmsg-tty-hangup-before-remove.patch;
+  }
+
   # Lets the I2S pads take a pin state, so the HDMI audio card can probe.
   {
     name = "sophgo-pinctrl-audio-pads";
@@ -171,6 +187,23 @@ in
   {
     name = "lt8912b-hdmi-mode-from-state";
     patch = ./lt8912b-hdmi-mode-from-state.patch;
+  }
+  {
+    name = "pwm-backlight-brightness-scale";
+    patch = ./pwm-backlight-brightness-scale.patch;
+  }
+  {
+    name = "hynitron-cstxxx-firmware-probe";
+    patch = ./hynitron-cstxxx-firmware-probe.patch;
+  }
+  {
+    # The LicheeRV Nano's DSI panel touchscreen (hardware.sg2k.dsiPanel).
+    name = "enable-hynitron-touchscreen";
+    patch = null;
+    structuredExtraConfig = with lib.kernel; {
+      INPUT_TOUCHSCREEN = yes;
+      TOUCHSCREEN_HYNITRON_CSTXXX = module;
+    };
   }
   {
     name = "sophgo-soc-features-config";

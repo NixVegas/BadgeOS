@@ -23,9 +23,124 @@ let
 
   has = needle: haystack: lib.hasInfix needle haystack;
   nameOf = p: p.pname or (lib.getName p);
+  nano.hardware.sg2k.board = lib.mkForce "licheerv-nano";
+  panel.hardware.sg2k = {
+    dsiPanel.enable = true;
+    camera.enable = true;
+  };
+  noBar.badge.graphics.touchBar.enable = false;
+  arm.nixpkgs.hostPlatform = lib.mkForce "aarch64-linux";
+  bothWorkers.hardware.sg2k.remoteproc = {
+    bigCore = true;
+    littleCore = true;
+  };
+  desktop.badge.graphics.enable = true;
+  ring.hardware.sg2k = {
+    remoteproc.littleCore = true;
+    ledRing.littleCore = true;
+    sharpPanel.enable = false;
+  };
+  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  firmwareOf = sys: map nameOf (lib.concatLists sys.options.hardware.firmware.definitions);
+  fragmentsOf = sys: sys.config.hardware.sg2k.dtb.package.dtsFragments;
+  loads = module: sys: lib.elem module sys.config.boot.kernelModules;
+  packagesOf = sys: map nameOf sys.config.environment.systemPackages;
+  radios.hardware.sg2k.wifi = {
+    onDemand = true;
+    bluetooth = "sdio";
+  };
+  software.hardware.sg2k.coreSelect = {
+    enable = true;
+    backend = "software";
+  };
+  refused =
+    message: c:
+    lib.optional (
+      !lib.any (a: !a.assertion && has message a.message) c.assertions
+    ) "the unsupported configuration was accepted";
   citadelKey = "citadel.build.dc.nixos.lv-1:UZbkvFcWZr/VP7cvNPLRpcMTCvaYw7X5XQDzA+nPVxY=";
 in
 {
+  sg2k-panel = scenario "sg2k-panel" [ nano panel software ] (
+    c:
+    map (a: a.message) (lib.filter (a: !a.assertion) c.assertions)
+    ++ lib.optional (
+      c.badge.graphics.outputName != "DSI-1" || c.badge.graphics.outputMode != "native"
+    ) "panel has no native desktop by default"
+    ++ lib.optional (c.hardware.sg2k.usb.role == "host") "panel desktop takes the USB host port"
+    ++ lib.optional (c.hardware.sg2k.memory.cmaMiB > 64) "panel reservation exceeds 64 MiB"
+    ++ lib.optional (!c.hardware.sg2k.memory.stripModuleSymbols) "the panel keeps its module symbols"
+    ++ lib.optional (
+      lib.concatStringsSep " " (builtins.attrNames c.badge.graphics.touchBar.apps)
+      != "bluetooth-devices camera cube demo doom info quake terminal wifi-join"
+    ) "full menu differs"
+    ++ lib.optional (
+      !lib.all (a: a.system || c.systemd.user.services ? ${lib.removeSuffix ".service" a.unit}) (
+        builtins.attrValues c.badge.graphics.touchBar.apps
+      )
+    ) "an app has no unit"
+    ++ lib.optional (!(c.systemd.services ? "badge-camera@")) "camera has no unit"
+  );
+  sg2k-panel-no-bar = scenario "sg2k-panel-no-bar" [ nano panel noBar ] (
+    c:
+    map (a: a.message) (lib.filter (a: !a.assertion) c.assertions)
+    ++ lib.optional (
+      c.badge.graphics.touchBar.apps != { } || c.badge.graphics.extraConfig != ""
+    ) "the bar is configured"
+    ++ lib.optional c.hardware.sg2k.wifi.onDemand "the radios are on demand"
+    ++ lib.optional (!lib.elem "badge-doom" (map nameOf c.environment.systemPackages)) "no games"
+  );
+  sg2k-panel-off = scenario "sg2k-panel-off" [ { badge.graphics.enable = true; } ] (
+    c:
+    lib.optional (
+      c.hardware.sg2k.dsiPanel.enable
+      || c.badge.graphics.touchBar.enable
+      || c.hardware.sg2k.camera.enable
+      || c.hardware.sg2k.memory.stripModuleSymbols
+    ) "a panel area is enabled on the Badge"
+    ++ lib.optional (c.systemd.services ? st7701-panel-init) "the Badge starts the panel"
+    ++ lib.optional (c.badge.graphics.outputName != "HDMI-A-1") "the Badge lost HDMI"
+  );
+  sg2k-camera-needs-panel = scenario "sg2k-camera-needs-panel" [
+    nano
+    { hardware.sg2k.camera.enable = true; }
+  ] (refused "camera.enable needs the panel");
+  sg2k-software-core = scenario "sg2k-software-core" [ nano software ] (
+    c:
+    map (a: a.message) (lib.filter (a: !a.assertion) c.assertions)
+    ++ lib.optional (!(c.systemd.services ? "badge-core-reboot@")) "no software core service"
+    ++ lib.optional (c.systemd.services ? nix-badge-bootswap) "the GPIO latch backend also runs"
+  );
+  sg2k-software-core-single = scenario "sg2k-software-core-single" [
+    nano
+    software
+    { hardware.sg2k.cores = lib.mkForce [ "riscv" ]; }
+  ] (refused "both core payloads");
+  sg2k-software-core-signed = scenario "sg2k-software-core-signed" [
+    nano
+    software
+    { hardware.sg2k.firmware.secureBoot = true; }
+  ] (refused "unsigned boot firmware");
+  sg2k-software-core-sd-path = scenario "sg2k-software-core-sd-path" [
+    nano
+    software
+    { hardware.sg2k.firmware.fipPath = "/boot/other.bin"; }
+  ] (refused "SD firmware at /boot/fip.bin");
+  sg2k-radios-on-demand = scenario "sg2k-radios-on-demand" [ nano radios ] (
+    c:
+    lib.optional (lib.elem "aic8800_fdrv" c.boot.kernelModules) "Wi-Fi starts at boot"
+    ++ lib.optional (
+      !lib.elem "aic8800_fdrv" c.boot.blacklistedKernelModules
+    ) "Wi-Fi modaliases are not held off"
+    ++ lib.optional (
+      !(c.systemd.services ? nix-badge-wifi) || !(c.systemd.services ? badge-panel-bluetooth)
+    ) "radio consumers are missing"
+    ++ lib.optional (c.systemd.services.bluetooth.wantedBy != [ ]) "Bluetooth starts at boot"
+    ++ lib.optional (
+      c.systemd.services.badge-panel-radio-stack.serviceConfig ? ExecStop
+    ) "the shared drivers do not stay loaded"
+  );
+
   sg2k-no-emmc = scenario "sg2k-no-emmc" [ { hardware.sg2k.emmc.enable = false; } ] (
     config:
     let
@@ -966,4 +1081,47 @@ in
           ) config.assertions
         ) "no failed assertion names badge.cache and 10.55.0.1"
       );
+
+  # The C906 workers under Linux on the ARM core: their device tree fragments, the
+  # driver, the session socket and each core's echo program, and the Mandelbrot on the
+  # desktop.
+  sg2k-workers = scenarioOf "sg2k-workers" [ arm desktop bothWorkers ] (
+    sys:
+    failed sys.config
+    ++ lib.optional (
+      fragmentsOf sys != [
+        "sg200x-c906l-worker.dtsi"
+        "sg200x-c906b-worker.dtsi"
+        "sg200x-c906-worker-pair.dtsi"
+      ]
+    ) "the device tree has ${toString (fragmentsOf sys)}"
+    ++ lib.optional (!loads "sophgo_cv1800b_c906l" sys) "the worker driver does not load"
+    ++ lib.optional (!sys.config.systemd.sockets ? sg2k-worker) "no session socket"
+    ++ map (p: "no ${p}") (
+      lib.subtractLists (firmwareOf sys) [
+        "c906-rpmsg"
+        "c906b-rpmsg"
+        "mandelbrot-c906l"
+        "mandelbrot-c906b"
+      ]
+    )
+    ++ lib.optional (!lib.elem "badge-mandelbrot" (packagesOf sys)) "no badge-mandelbrot"
+  );
+  # Where the big core runs Linux, nothing of the workers.
+  sg2k-workers-riscv = scenarioOf "sg2k-workers-riscv" [ bothWorkers ring ] (
+    sys:
+    lib.optional (fragmentsOf sys != [ ]) "the device tree has fragments"
+    ++ lib.optional (sys.config.badge.bling.device != "/dev/spidev3.0") "the ring is not on spidev"
+    ++ lib.optional (loads "sophgo_cv1800b_c906l" sys) "the worker driver loads"
+  );
+
+  # The LED ring's program on the little core: its fragment, endpoint driver and device.
+  sg2k-ring = scenarioOf "sg2k-ring" [ arm ring ] (
+    sys:
+    failed sys.config
+    ++ lib.optional (!lib.elem "sg2000-c906l-bling.dtsi" (fragmentsOf sys)) "SPI3 stays Linux's"
+    ++ lib.optional (!lib.elem "c906-bling" (firmwareOf sys)) "the ring's program is not installed"
+    ++ lib.optional (!loads "rpmsg_char" sys) "the ring's driver does not load"
+    ++ lib.optional (sys.config.badge.bling.device != "/dev/sg2k-bling") "the ring is on spidev"
+  );
 }

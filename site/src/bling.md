@@ -202,3 +202,21 @@ The same programs can be set declaratively:
 [`badge.bling`](options/badge.bling.md) also sets the LED count, the SPI timing and
 the brightness, and [`badge.oled`](options/badge.oled.md) sets the panel size, the
 controller and the button.
+
+## The ring on the little RISC-V core
+
+Under ARM Linux, the little C906 can drive the ring (see
+[Running programs on the RISC-V cores](workers.md)):
+
+```nix
+hardware.sg2k.remoteproc.littleCore = true;
+hardware.sg2k.ledRing.littleCore = true;
+hardware.sg2k.sharpPanel.enable = false;
+```
+
+The boot firmware starts a blue chase before Linux, and the patterns above take over with
+the LED service's first frame. If the service hangs, the chase comes back in amber. The
+Sharp panel shares SPI3 and has to be off. Under RISC-V Linux the ring stays on spidev.
+
+Another program, like `badge-mandelbrot`, can borrow the little core: the ring stops while
+it runs and starts again when it exits.

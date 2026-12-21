@@ -1,5 +1,6 @@
 # Per board: the DTB's file name, the top DTS for each core, the USB host fragment,
-# and every file those include. A board's DTB build sees only its `files`.
+# and every file those include. A board's DTB build sees only its `files` and the C906
+# workers' fragments it is built with.
 {
   nix-badge = {
     dtb = "sg2000-nix-badge.dtb";
@@ -36,6 +37,11 @@
       "licheerv-nano-usb-host.dtsi"
       "licheerv-nano-no-wifi.dtsi"
       "licheerv-nano-no-ethernet.dtsi"
+      "licheerv-nano-dsi-panel.dtsi"
+      "sg200x-vip.dtsi"
+      "soph-rotation.dtsi"
+      "licheerv-nano-codec.dtsi"
+      "licheerv-nano-camera.dtsi"
     ];
   };
 }

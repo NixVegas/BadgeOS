@@ -49,7 +49,24 @@ else
         self.nixosConfigurations.${if system == "aarch64-linux" then "badge1-arm" else "badge1-arm-x86_64"};
     };
     boot-dir = pkgs.nix-badge-boot-dir.passthru.tests.boot-dir;
+    badge-touch-bar = pkgs.badge-touch-bar;
+    panel-touch = pkgsPatched.panel-touch-tests;
+    camera-qr = pkgs.badge-camera.passthru.tests.qr;
+    core-reboot = pkgs.nix-badge-core-reboot.passthru.tests.reboot;
+    sg2k-workerctl = pkgs.sg2k-workerctl.passthru.tests.session;
     dtb-licheerv-nano = import ./dtb-licheerv-nano.nix { inherit pkgs; };
+    sg2k-worker = pkgs.sg2k-worker;
+    # Every C906 worker fragment, built on the Badge's ARM device tree.
+    dtb-workers = pkgs.sg2k-dtb.override {
+      board = "nix-badge";
+      core = "arm";
+      dtsFragments = [
+        "sg200x-c906l-worker.dtsi"
+        "sg200x-c906b-worker.dtsi"
+        "sg200x-c906-worker-pair.dtsi"
+        "sg2000-c906l-bling.dtsi"
+      ];
+    };
     board-licheerv-nano-riscv = import ./board-licheerv-nano.nix {
       inherit pkgs;
       sys = self.nixosConfigurations."licheerv-nano-riscv-${shortArch system}";

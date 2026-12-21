@@ -60,6 +60,8 @@ in
       description = "DRAM size in MiB.";
     };
 
+    memory.stripModuleSymbols = mkEnableOption "discarding the compiler-local symbols that loaded kernel modules keep in memory; the DSI panel turns it on";
+
     memory.cmaMiB = mkOption {
       type = types.int;
       # The desktop and video profiles raise it to 128.
@@ -135,9 +137,33 @@ in
       };
     };
     ledRing.enable = mkEnableOption "the WS2812 LED ring on SPI3";
+    ledRing.littleCore = mkEnableOption "the LED ring driven from the little C906 before Linux starts";
     oled.enable = mkEnableOption "the I2C OLED";
     sharpPanel.enable = mkEnableOption "the Sharp memory panel as the system console";
+    dsiPanel.enable = mkEnableOption "the supported ST7701 DSI panel with CST340 touchscreen and PWM backlight";
+    remoteproc = {
+      bigCore = mkEnableOption "running programs on the big C906 from ARM Linux";
+      littleCore = mkEnableOption "running programs on the little C906 from ARM Linux";
+      bigVector = mkOption {
+        type = types.str;
+        internal = true;
+        description = "Start address at which the boot firmware holds the big C906 in reset.";
+      };
+      littleVector = mkOption {
+        type = types.str;
+        internal = true;
+        description = "Start address at which the boot firmware holds the little C906 in reset.";
+      };
+    };
     coreSelect.enable = mkEnableOption "switching the boot core from Linux";
+    coreSelect.backend = mkOption {
+      type = types.enum [
+        "latch"
+        "software"
+      ];
+      default = "latch";
+      description = "Use the board's core latch, or guarded SD firmware on an ARM-strapped board.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -162,6 +188,26 @@ in
       {
         assertion = cfg.hdmi.audio -> cfg.hdmi.enable;
         message = "hardware.sg2k.hdmi.audio needs hardware.sg2k.hdmi.enable";
+      }
+      {
+        assertion = cfg.dsiPanel.enable -> !cfg.hdmi.enable;
+        message = "hardware.sg2k.dsiPanel.enable needs hardware.sg2k.hdmi.enable off: they share the DSI port";
+      }
+      {
+        assertion = cfg.display.rotation == 0 || cfg.dsiPanel.enable;
+        message = "hardware.sg2k.display.rotation needs hardware.sg2k.dsiPanel.enable";
+      }
+      {
+        assertion = cfg.ledRing.littleCore -> cfg.ledRing.enable;
+        message = "hardware.sg2k.ledRing.littleCore needs a board with the LED ring";
+      }
+      {
+        assertion = cfg.ledRing.littleCore -> cfg.remoteproc.littleCore;
+        message = "hardware.sg2k.ledRing.littleCore needs hardware.sg2k.remoteproc.littleCore";
+      }
+      {
+        assertion = cfg.ledRing.littleCore -> !cfg.sharpPanel.enable;
+        message = "hardware.sg2k.ledRing.littleCore needs hardware.sg2k.sharpPanel.enable off: they share SPI3";
       }
     ];
   };

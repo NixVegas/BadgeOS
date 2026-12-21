@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/* The big C906 as a worker of Linux on the ARM core, at the vector the boot firmware set. */
+&{/reserved-memory} {
+	big_worker: c906b-worker {
+		reg = <C906B_VECTOR 0x200000>;
+		no-map;
+	};
+};
+
+/ {
+	managed_c906b: remoteproc@1901004 {
+		compatible = "sophgo,sg2000-c906b";
+		reg = <0x01901004 4>;
+		firmware-name = "sophgo/c906b-rpmsg.elf";
+		memory-region = <&big_worker>;
+		resets = <&rst RST_CPUSYS1>;
+		mboxes = <&mailbox 2 1>, <&mailbox 3 0>;
+		mbox-names = "tx", "rx";
+	};
+};

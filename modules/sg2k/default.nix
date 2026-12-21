@@ -22,13 +22,17 @@
     ./cache.nix
     ./usb-gadget.nix
     ./usb-role.nix
+    ./workers.nix
     ./audio.nix
     ./crossarch.nix
     ./bling.nix
     ./oled.nix
     ./bootswap.nix
     ./display.nix
+    ./dsi-panel.nix
     ./graphics.nix
+    ./touch-bar.nix
+    ./camera.nix
     ./games.nix
     ./desktop.nix
     ./video.nix

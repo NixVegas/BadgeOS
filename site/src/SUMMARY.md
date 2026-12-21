@@ -13,6 +13,7 @@
 - [The badge's cache](cache.md)
 - [LED ring and OLED screens](bling.md)
 - [Switching CPU cores](cores.md)
+- [Running programs on the RISC-V cores](workers.md)
 - [Installing to the eMMC](emmc.md)
 - [Data cards](data-cards.md)
 - [Updating](updating.md)

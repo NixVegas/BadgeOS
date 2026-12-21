@@ -14,12 +14,57 @@ let
       # fitKeyCert) with the verified-boot chain on, else the plain one.
       secureUboot ? false,
       fitKeyCert ? null,
+      coreTransfer ? false,
+      # Leave these C906 cores held at their worker vectors, for Linux on the ARM core.
+      bigCore ? false,
+      littleCore ? false,
+      # A program the boot firmware starts on the held little core, before Linux.
+      littleCoreImage ? null,
     }:
     let
+      # A sophgone without the core transfer does not take the argument.
+      transfer =
+        if coreTransfer && !(lib.functionArgs sophgone.lib.fipPolyglot ? coreTransfer) then
+          throw ''
+            nix-badge-fips: coreTransfer needs a sophgone.lib.fipPolyglot that takes it. Bump
+            the sophgone input to a revision with the core transfer, or until then pass
+            --override-input sophgone path:/path/to/sophgone.''
+        else
+          lib.optionalAttrs coreTransfer { inherit coreTransfer; };
+
+      # Nor does one without the held workers.
+      workers =
+        if (bigCore || littleCore) && !(lib.functionArgs sophgone.lib.fipPolyglot ? manageBigCore) then
+          throw ''
+            nix-badge-fips: bigCore and littleCore need a sophgone.lib.fipPolyglot that holds
+            the C906 cores. Bump the sophgone input to a revision with the held workers, or
+            until then pass --override-input sophgone path:/path/to/sophgone.''
+        else
+          lib.optionalAttrs (bigCore || littleCore) {
+            manageBigCore = bigCore;
+            manageLittleCore = littleCore;
+            bigCoreAddress = (import ../../firmware/dts/workers.nix).bigVector.nix-badge;
+          };
+
+      # Nor does one without the preload.
+      preload =
+        if littleCoreImage != null && !(lib.functionArgs sophgone.lib.fipPolyglot ? littleCoreImage) then
+          throw ''
+            nix-badge-fips: littleCoreImage needs a sophgone.lib.fipPolyglot that preloads the
+            little core. Bump the sophgone input to a revision with the preload, or until
+            then pass --override-input sophgone path:/path/to/sophgone.''
+        else
+          lib.optionalAttrs (littleCoreImage != null) { inherit littleCoreImage; };
+
       # The one benign polyglot, reused as the sign base and the exploit's chainload target.
-      polyglot = callPackage sophgone.lib.fipPolyglot {
-        inherit secureUboot fitKeyCert;
-      };
+      polyglot = callPackage sophgone.lib.fipPolyglot (
+        {
+          inherit secureUboot fitKeyCert;
+        }
+        // transfer
+        // workers
+        // preload
+      );
 
       overflowBl2Polyglot = callPackage sophgone.lib.overflowBl2 { variant = "polyglot"; };
 

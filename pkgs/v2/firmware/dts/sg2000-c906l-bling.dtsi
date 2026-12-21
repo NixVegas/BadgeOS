@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * The Badge's LED ring on the little C906's program, after sg200x-c906l-worker.dtsi. The
+ * worker drives SPI3, so Linux leaves the controller, and with it the Sharp panel, alone,
+ * and keeps SPI3's pins, clocks and reset, and the ring's gate (the LED chip select, held
+ * high), for the worker.
+ */
+&spi3 {
+	status = "disabled";
+};
+
+&remoteproc {
+	firmware-name = "sophgo/c906-bling.elf";
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi3_cfg>;
+	clocks = <&clk CLK_SPI>, <&clk CLK_APB_SPI3>;
+	resets = <&rst RST_CPUSYS2>, <&rst RST_SPI3>;
+	reset-names = "core", "peripheral";
+	enable-gpios = <&portb 16 GPIO_ACTIVE_HIGH>;
+};
+
+/ {
+	bling-memory {
+		compatible = "badge,shared-memory";
+		memory-region = <&coprocessor_rtos>;
+		badge,window = <BLING_PAGE BLING_PAGE_BYTES>;
+		label = "bling-memory";
+	};
+};

@@ -55,6 +55,17 @@ it on the computer the DEBUG port is plugged into:
 $ nix run github:NixVegas/BadgeOS#openocd-ch347 -- -f badge/c906.cfg
 ```
 
+On a stock Linux host the CH347's USB device belongs to root, so OpenOCD fails with
+`LIBUSB_ERROR_ACCESS` and reports the CH347 as not found. On a NixOS host with this
+flake's overlay, add `openocd-ch347`'s udev rule and the `plugdev` group it uses:
+
+```nix
+services.udev.packages = [ pkgs.openocd-ch347 ];
+users.groups.plugdev = { };
+```
+
+Plug the adapter in again afterwards.
+
 The configs live in
 [`pkgs/v2/by-name/openocd-ch347/scripts`](https://github.com/NixVegas/BadgeOS/tree/master/pkgs/v2/by-name/openocd-ch347/scripts).
 Starting OpenOCD reconfigures the CH347, which kills its serial console until you reset

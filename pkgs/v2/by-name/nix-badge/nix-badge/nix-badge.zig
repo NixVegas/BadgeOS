@@ -367,7 +367,17 @@ fn logClock(io: std.Io, cfg: *const Config) bool {
 /// How long to wait for the spidev node to appear before giving up.
 const spidev_wait_s = 30;
 
-/// Open spidev and set its mode, word size, and clock.
+/// rpmsg-raw endpoint of the ring's program on the little C906, with -Dring-worker.
+const worker_device = "/dev/sg2k-bling";
+const worker_frame_limit: u64 = 4096;
+
+inline fn usesWorker(cfg: *const Config) bool {
+    return @import("build_options").ring_worker and
+        std.mem.eql(u8, cfg.device.slice(), worker_device);
+}
+
+/// Open spidev and set its mode, word size, and clock. The worker's node takes no
+/// settings.
 ///
 /// The controller can bind after this service starts, which happens in the
 /// initrd, so this waits for the node rather than failing at once. Returns null
@@ -392,6 +402,12 @@ fn openSpi(io: std.Io, cfg: *const Config) ?std.Io.File {
         std.log.warn("{s} did not appear after {d} s; giving up", .{ dev, spidev_wait_s });
         return null;
     };
+    if (usesWorker(cfg)) {
+        if (ring_open(opened.handle) == 0) return opened;
+        opened.close(io);
+        std.log.err("cannot open the ring's shared memory and rpmsg endpoint", .{});
+        return null;
+    }
     errdefer opened.close(io);
 
     var mode: u8 = Spi.mode_0 | (if (cfg.cs_high) Spi.cs_high else 0);
@@ -442,6 +458,14 @@ fn sendFrame(io: std.Io, file: std.Io.File, frame: []const u8, speed_hz: u32, re
     }
     result catch std.log.warn("the spidev transfer failed", .{});
 }
+
+/// The rpmsg transport and the shared page used by the ring worker.
+extern "c" fn ring_open(fd: c_int) c_int;
+extern "c" fn ring_write(fd: c_int, frame: [*]const u8, length: usize, speed: u32) c_int;
+extern "c" fn ring_close() void;
+
+/// `RING_GONE` in output.c: the endpoint closed under us, so the core was taken.
+const ring_gone: c_int = 1;
 
 /// Close any currently-open blob and open the one at `cfg.blob()` if set. Returns
 /// the new `?bled.Frames`: null when no blob is configured, or when the configured
@@ -502,7 +526,7 @@ fn cmdBlingRun(
     installHandler(.TERM, onStop);
     installHandler(.INT, onStop);
 
-    const bufsiz = readSpidevBufsiz(io);
+    const bufsiz = if (usesWorker(&cfg)) worker_frame_limit else readSpidevBufsiz(io);
     var max_count = maxCountForBufsiz(bufsiz, cfg.encoding.bytesPerLed());
 
     // A valid blob sets the LED count and the frame rate, and the buffers below
@@ -533,8 +557,12 @@ fn cmdBlingRun(
     defer gpa.free(frame);
 
     // A missing bus is a clean stop, so systemd does not start this again.
-    const spi = openSpi(io, &cfg) orelse return;
+    const spi = openSpi(io, &cfg) orelse {
+        if (usesWorker(&cfg)) return error.Failed;
+        return;
+    };
     defer spi.close(io);
+    defer if (usesWorker(&cfg)) ring_close();
 
     var frame_len = frameLen(&cfg);
     logRunState(&cfg, blob, frame_len);
@@ -634,7 +662,25 @@ fn cmdBlingRun(
         // The encode, the transfer, and the latch are the same for every source.
         ws2812.encodeFrame(cfg.encoding, lit, latchBytes(cfg.speed_hz), frame[0..frame_len]);
 
-        sendFrame(io, spi, frame[0..frame_len], cfg.speed_hz, report_timing);
+        if (usesWorker(&cfg)) {
+            // A closed endpoint is a program borrowing the little core, not a fault: the
+            // core is not this service's to keep. Stop cleanly, so systemd records no
+            // failure and the device unit starts this again with the endpoint the
+            // restored ring program brings back.
+            switch (ring_write(spi.handle, frame.ptr, frame_len, cfg.speed_hz)) {
+                0 => {},
+                ring_gone => {
+                    std.log.info("the little C906 was taken; waiting for the ring's program", .{});
+                    return;
+                },
+                else => {
+                    std.log.err("the ring worker did not acknowledge its frame", .{});
+                    return error.Failed;
+                },
+            }
+        } else {
+            sendFrame(io, spi, frame[0..frame_len], cfg.speed_hz, report_timing);
+        }
         report_timing = false;
 
         const period_ns: u64 = eval_period_ns orelse if (blob != null)
@@ -770,7 +816,7 @@ fn reloadInto(io: std.Io, cfg: *Config, spi: SpiLink, base: ?[]const u8) void {
 
     spi.max_count.* = maxCountForBufsiz(spi.bufsiz, cfg.encoding.bytesPerLed());
     clampCount(cfg, spi.bufsiz, spi.max_count.*);
-    if (cfg.speed_hz != old_speed) {
+    if (!usesWorker(cfg) and cfg.speed_hz != old_speed) {
         var sp: u32 = cfg.speed_hz;
         ioctl(spi.file.handle, Spi.ioc_wr_max_speed_hz, @intFromPtr(&sp)) catch {
             std.log.warn("cannot set the spidev clock to {d} Hz", .{cfg.speed_hz});
